@@ -21,6 +21,8 @@ Creature art: `tools/creatures.py`, pixel art drawn in code (`tools/pixel.py`), 
 player side. Battle UI (menus, panels, bars, Items list) and starter cards:
 `tools/ui_art.py`; battle trainers: `tools/trainers.py`. Both follow `docs/STYLE_FROM_REFS.md`,
 which is taken from the screenshots in `refs/`.
+The main menu (`tools/menu_art.py`, pixel scene + flat UI, fonts Russo One and Saira) follows
+`docs/STYLE.md`, the art-direction rules that later phases extend to the whole game.
 
 ## Engine contract (`engine/aether_engine.js`, extension id `aether`)
 

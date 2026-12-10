@@ -420,10 +420,12 @@ def rebuild_menu(p):
 
 
 def add_menu_fx(p):
-    """Ambient motion for the menu: the crystal glow breathes and soft motes drift upward."""
+    """Ambient motion for the menu: the stepped crystal halo breathes and pixel motes drift upward.
+
+    Sizes stay 100% and positions snap to even stage px, so the 2x2 blocks stay on the art grid."""
     art = os.path.join(HERE, 'art_menu')
     fx = sprite('MenuFX', [png_asset(p, os.path.join(art, n + '.png'), 1, (c, c)) for n, c in
-                           (('fx_glow', 130), ('fx_mote', 32), ('fx_mote2', 32))], 0)
+                           (('fx_glow', 64), ('fx_mote', 3), ('fx_mote2', 3))], 0)
     p.data['targets'].append(fx)
     fx['layerOrder'] = max(t['layerOrder'] for t in p.data['targets'][1:]) + 1
     s = Script(p, fx)
@@ -432,25 +434,28 @@ def add_menu_fx(p):
     costume = lambda name: s.stmt('looks_switchcostumeto', COSTUME=s.menu('looks_costume', 'COSTUME', name) if isinstance(name, str) else name)
     ghost = lambda value: s.stmt('looks_seteffectto', fields={'EFFECT': 'GHOST'}, VALUE=value)
     on_menu = lambda: Op('operator_equals', OPERAND1=menu_screen(), OPERAND2=0)
+    snap = lambda v: Op('operator_multiply', NUM1=2, NUM2=Op('operator_round', NUM=Op('operator_divide', NUM1=v, NUM2=2)))
 
     # the parent sprite is the crystal glow inside the cave mouth
     s.hat_flag([s.hide(), costume('fx_glow'), s.stmt('motion_gotoxy', X=0, Y=-58), s.stmt('looks_setsizeto', SIZE=100),
                 ghost(100), s.wait(0.1), s.stmt('looks_gotofrontback', fields={'FRONT_BACK': 'front'}), s.stmt('looks_show'),
                 s.forever([s.if_(on_menu(),
-                                 [ghost(Op('operator_add', NUM1=42, NUM2=Op('operator_multiply', NUM1=16, NUM2=sine(140)))),
-                                  s.stmt('looks_setsizeto', SIZE=Op('operator_add', NUM1=100, NUM2=Op('operator_multiply', NUM1=7, NUM2=sine(140))))],
+                                 [ghost(Op('operator_add', NUM1=40, NUM2=Op('operator_multiply', NUM1=25, NUM2=sine(140))))],
                                  [ghost(100)])])])
     s.hat_flag([s.wait(0.6), s.forever([s.stmt('control_create_clone_of', CLONE_OPTION=s.menu('control_create_clone_of_menu', 'CLONE_OPTION', '_myself_')),
                                        s.wait(0.42)])], y=400)
     life = 170
     s.hat_clone([costume(Op('operator_random', FROM=2, TO=3)),
-                 s.stmt('looks_setsizeto', SIZE=Op('operator_random', FROM=22, TO=52)),
-                 s.stmt('motion_gotoxy', X=Op('operator_random', FROM=-140, TO=318), Y=Op('operator_random', FROM=-250, TO=-150)),
+                 s.stmt('looks_setsizeto', SIZE=100),
+                 s.set_var('mx', Op('operator_random', FROM=-140, TO=318), local=True),
+                 s.set_var('my', Op('operator_random', FROM=-250, TO=-150), local=True),
+                 s.stmt('motion_gotoxy', X=snap(V('mx', local=True)), Y=snap(V('my', local=True))),
                  s.set_var('drift', Op('operator_random', FROM=-40, TO=40), local=True),
                  s.set_var('age', 0, local=True),
                  s.repeat(life, [s.change_var('age', 1, local=True),
-                                 s.stmt('motion_changeyby', DY=0.9),
-                                 s.stmt('motion_changexby', DX=Op('operator_divide', NUM1=V('drift', local=True), NUM2=120)),
+                                 s.change_var('my', 0.9, local=True),
+                                 s.change_var('mx', Op('operator_divide', NUM1=V('drift', local=True), NUM2=120), local=True),
+                                 s.stmt('motion_gotoxy', X=snap(V('mx', local=True)), Y=snap(V('my', local=True))),
                                  s.if_(on_menu(),
                                        [ghost(Op('operator_add', NUM1=35, NUM2=Op('operator_multiply', NUM1=65 / (life / 2),
                                              NUM2=Op('operator_mathop', fields={'OPERATOR': 'abs'}, NUM=Op('operator_subtract', NUM1=V('age', local=True), NUM2=life / 2)))))],
