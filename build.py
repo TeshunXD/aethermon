@@ -249,17 +249,32 @@ def install_creature_art(p):
     import creatures
     tmp = tempfile.mkdtemp()
     big = {}
+    art = {}                                   # pixel-art creatures: 1 px per art pixel
     for n in MONS + ['sproutle_sleep']:
+        base = n[:-6] if n.endswith('_sleep') else n
+        if base in creatures.PIXEL:
+            art[n] = creatures.pixel_art(base, sleep=n.endswith('_sleep'))
+            continue
         svg = creatures.render(n[:-6] if n.endswith('_sleep') else n, tmp, sleep=n.endswith('_sleep'))
         hi = svg[:-4] + '_hi.png'
         subprocess.run(['rsvg-convert', '-w', '800', '-h', '880', svg, '-o', hi], check=True)
         big[n] = Image.open(hi).convert('RGBA')
 
     def costume_img(n, mirror=False):
-        im = big[n].resize((400, 440), Image.LANCZOS)
+        if n in art:                           # whole-number nearest scale keeps art pixels square
+            im = art[n].resize((400, 440), Image.NEAREST)
+        else:
+            im = big[n].resize((400, 440), Image.LANCZOS)
         return ImageOps.mirror(im) if mirror else im
 
     def icon(n, w, h, pad):
+        if n in art:
+            im = art[n].crop(art[n].getbbox())
+            k = max(1, min((w - 2 * pad) // im.width, (h - pad) // im.height))
+            im = im.resize((im.width * k, im.height * k), Image.NEAREST)
+            out = Image.new('RGBA', (w, h))
+            out.alpha_composite(im, ((w - im.width) // 2, h - im.height))
+            return out
         im = big[n]
         im = im.crop(im.getbbox())
         k = min((w - 2 * pad) / im.width, (h - pad) / im.height)

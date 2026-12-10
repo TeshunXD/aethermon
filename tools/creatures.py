@@ -16,6 +16,8 @@ import os
 import subprocess
 import sys
 
+from pixel import Sprite, Mat
+
 W, H = 400, 440
 GROUND = 400
 OUTLINE = '#2a1d2f'
@@ -141,53 +143,77 @@ def tufts(cx, cy, rx, ry, n, depth, start=0.0, end=3.1416):
     return d + 'Z'
 
 
-def cindrel(svg, sleep=False):
-    """Fire. A fox kit mid-stride: ember-tipped brush tail, flame tuft between the ears, cinder spots."""
-    o, os_, ol = '#f0843a', '#c4532c', '#ffb066'          # orange fur
-    c, cs = '#fff1d8', '#efc9a0'                            # cream
-    r, y = '#e8402c', '#ffd23e'                             # flame red / yellow
-    ground_shadow(svg, 225, 230)
-    # far legs
-    leg(svg, 296, 308, 312, 26, 20, os_, None, toes=False)
-    leg(svg, 210, 318, 218, 24, 20, os_, None, toes=False)
-    # tail (behind body): sweeps up behind the back, flame tip
-    shape(svg, 'M298 300 C340 302 372 262 368 214 C364 176 340 150 316 152 C336 174 344 206 332 236 C320 262 300 274 286 280 Z',
-          o, os_, light=('M330 160 C350 175 358 205 350 232 L362 230 C368 200 356 168 330 154 Z', ol))
-    shape(svg, 'M316 152 C302 134 306 110 322 96 C320 116 336 118 334 132 C346 124 346 104 340 92 C362 108 372 140 364 172 C358 160 344 152 330 154 C326 152 320 151 316 152 Z', r, '#b32a22')
-    shape(svg, 'M326 152 C320 140 324 128 332 120 C334 132 344 134 344 146 C340 150 334 152 326 152 Z', y, outline=False)
-    # near legs, cream socks
-    leg(svg, 186, 300, 178, 32, 24, o, os_, foot=(c, cs))
-    leg(svg, 278, 300, 290, 32, 24, o, os_, foot=(c, cs))
-    # body
-    shape(svg, 'M158 300 C158 258 200 240 244 244 C292 248 322 270 322 306 C322 338 292 352 250 352 C206 354 158 344 158 300 Z',
-          o, os_, light=('M178 268 C200 252 240 250 268 256 L262 266 C236 262 204 266 184 280 Z', ol))
-    for sx, sy in ((262, 268), (288, 282), (276, 300)):
-        fill(svg, f'M{sx} {sy - 7} L{sx + 6} {sy} L{sx} {sy + 7} L{sx - 6} {sy} Z', os_)
-    # neck ruff: a fluffy cream collar under the chin
-    shape(svg, tufts(170, 238, 62, 46, 5, 0.22, 0.15, 3.0), c, cs)
-    # ears
-    shape(svg, 'M186 128 L226 54 L238 138 Z', os_, '#a8442a')
-    shape(svg, 'M110 132 L104 50 L162 112 Z', o, os_)
-    shape(svg, 'M118 118 L114 70 L148 108 Z', c, cs, outline=False)
-    # head
-    shape(svg, 'M96 176 C96 122 140 102 182 110 C224 118 242 152 234 194 C228 230 198 250 160 250 C118 250 96 222 96 176 Z',
-          o, os_, light=('M112 150 C124 124 154 112 182 116 L178 126 C152 124 130 134 120 156 Z', ol))
-    # flame tuft
-    shape(svg, 'M146 112 C134 94 144 74 160 60 C158 80 176 82 172 100 C184 94 186 80 182 70 C198 84 198 104 186 116 C174 120 158 120 146 112 Z', r, '#b32a22')
-    shape(svg, 'M156 112 C152 102 156 92 164 86 C164 96 174 98 172 108 C168 112 162 113 156 112 Z', y, outline=False)
-    # muzzle + cheeks
-    shape(svg, 'M120 198 C96 196 66 206 66 224 C66 240 92 246 120 240 C142 236 150 222 146 210 C142 200 132 198 120 198 Z', c, cs)
-    fill(svg, 'M60 214 C60 206 70 203 78 206 C84 210 82 220 74 222 C66 224 60 220 60 214 Z', OUTLINE)
-    stroke(svg, 'M80 234 C92 240 104 240 112 234', width=4)
-    # eyes: almond, amber, sharp
-    if sleep:
-        eye(svg, 128, 176, 17, 13, '#f5b335', closed=True)
-        eye(svg, 184, 174, 12, 11, '#f5b335', closed=True)
-    else:
-        eye(svg, 128, 174, 17, 20, '#f5b335', look=(-4, 1), pupil='slit', tilt=-8)
-        eye(svg, 184, 172, 12, 18, '#f5b335', look=(-3, 1), pupil='slit', tilt=6)
-        stroke(svg, 'M108 150 C118 144 132 144 142 150', width=4)
+# --- pixel-art creatures (docs/STYLE_FROM_REFS.md) ---
+FUR = Mat('#f7953f', '#d4703a', '#8a3a22', '#3e1a0e')
+FURF = Mat('#cc6430', '#a84a26', '#8a3a22', '#3e1a0e')      # far limbs: one step darker
+CREAM = Mat('#fbeccb', '#e2c79c', '#b7966c', '#5a3a1e')
+SOCK = Mat('#6a3424', '#4e2418', '#3a180e', '#2a120a')
+EAR = Mat('#8a3a22', '#6e2c1a', '#5a2214', '#3e1a0e')
+RED = Mat('#e8401c', '#b8281a', '#8a1c12', '#4a120a')
+YEL = Mat('#ffd23e', '#f3a51c', '#d8801a', '#4a120a')
 
+
+def cindrel(sleep=False):
+    """Fire. A fox kit: ember-tipped brush tail, flame tuft between the ears, ember spots. Pixel art."""
+    s = Sprite()
+    # far legs: darker fur, slim, set back from the near legs
+    s.poly([(21, 37), (23, 37), (23, 46), (21, 46)], FURF)
+    s.poly([(21, 46), (23, 46), (23, 49), (20, 49)], SOCK, depth=1)
+    s.poly([(34, 36), (36, 37), (37, 46), (35, 46)], FURF)
+    s.poly([(35, 46), (37, 46), (37, 49), (34, 49)], SOCK, depth=1)
+    # tail: thick brush sweeping up behind the back, ember tip
+    s.poly([(33, 34), (38, 31), (41, 26), (42, 19), (45, 14), (48, 17), (48, 25), (45, 32), (39, 37), (34, 38)], FUR)
+    s.poly([(43, 17), (42, 11), (44, 7), (45, 2), (47, 6), (49, 4), (49, 12), (48, 18), (45, 18)], RED, depth=2)
+    s.poly([(44, 16), (45, 10), (46, 12), (47, 9), (48, 16)], YEL, depth=1)
+    # body: short and deep-chested, back sloping down to the rump
+    s.poly([(17, 30), (22, 28), (30, 29), (35, 31), (38, 34), (37, 38), (33, 40), (22, 40), (18, 38)], FUR)
+    # near back leg: haunch then slim shin
+    s.poly([(31, 33), (35, 32), (38, 35), (37, 40), (35, 42), (35, 46), (32, 46), (32, 41), (30, 38)], FUR, line=True)
+    s.poly([(32, 46), (35, 46), (35, 49), (31, 49)], SOCK, depth=1)
+    # near front leg
+    s.poly([(16, 36), (19, 36), (19, 46), (16, 46)], FUR, line=True, depth=1)
+    s.poly([(16, 46), (19, 46), (19, 49), (15, 49)], SOCK, depth=1)
+    # chest ruff: zig-zag tufts under the chin, no line against the fur
+    s.poly([(11, 27), (21, 27), (23, 30), (21, 32), (20, 35), (18, 33), (16, 36), (14, 33), (12, 34)], CREAM)
+    # far ear
+    s.poly([(18, 14), (23, 4), (25, 16)], FUR)
+    s.poly([(20, 13), (23, 7), (23, 13)], EAR, depth=1)
+    # head: round skull, cheeks flaring out
+    s.poly([(7, 16), (11, 12), (18, 12), (23, 15), (25, 20), (24, 25), (20, 29), (12, 29), (8, 26), (6, 21)], FUR, line=True)
+    # muzzle: orange bridge, cream jaw and cheek, pointing left
+    s.poly([(1, 22), (4, 20), (9, 20), (10, 23)], FUR, depth=1)
+    s.poly([(1, 23), (9, 22), (13, 24), (15, 27), (11, 29), (5, 27), (1, 25)], CREAM, depth=1)
+    # near ear
+    s.poly([(7, 16), (6, 3), (13, 12)], FUR, line=True)
+    s.poly([(8, 13), (7, 7), (11, 12)], EAR, depth=1)
+    # flame tuft between the ears
+    s.poly([(11, 13), (12, 8), (14, 10), (15, 4), (17, 9), (19, 7), (19, 13)], RED, line=True, depth=2)
+    s.poly([(13, 12), (14, 10), (15, 11), (16, 8), (17, 12)], YEL, depth=1)
+    # creases (deep shade, hand placed): under the jaw, behind the front leg
+    for x in range(12, 20):
+        s.px(x, 29, FUR.deep)
+    for y in range(38, 42):
+        s.px(20, y, FUR.deep)
+    # cinder spots
+    for x, y in ((25, 31), (26, 31), (28, 33), (29, 33)):
+        s.px(x, y, '#e8401c')
+    # face
+    o, ir, w = '#2a120a', '#b8601a', '#ffffff'
+    if sleep:
+        s.pattern(10, 18, ['OOO'], {'O': o})
+        s.pattern(18, 18, ['OO'], {'O': o})
+    else:
+        s.pattern(10, 16, ['OOO',
+                           'OWI',
+                           'OII',
+                           ' OO'], {'O': o, 'I': ir, 'W': w})
+        s.pattern(18, 16, ['OO',
+                           'WO',
+                           'IO',
+                           'O '], {'O': o, 'I': ir, 'W': w})
+    s.px(1, 22, o); s.px(2, 22, o); s.px(1, 23, o)       # nose
+    s.px(5, 26, '#8a5a3a'); s.px(6, 26, '#8a5a3a')       # mouth
+    return s
 
 
 def dripling(svg, sleep=False):
@@ -605,14 +631,25 @@ def mothmallow(svg, sleep=False):
     fill(svg, 'M172 226 C178 222 186 226 184 232 C180 236 172 232 172 226 Z', '#f6a2b8', 0.7)
 
 
+PIXEL = {'cindrel': cindrel}        # creatures already redrawn as pixel art
+
 CREATURES = {
-    'cindrel': cindrel, 'dripling': dripling, 'sproutle': sproutle, 'zaprat': zaprat, 'dusklet': dusklet,
+    'dripling': dripling, 'sproutle': sproutle, 'zaprat': zaprat, 'dusklet': dusklet,
     'glimmo': glimmo, 'frostle': frostle, 'bramblor': bramblor, 'pipsqueet': pipsqueet, 'grubbit': grubbit,
     'mothmallow': mothmallow,
 }
 
 
+def pixel_art(name, sleep=False):
+    """The art-pixel image (1 px per art pixel, RGBA) of a pixel-art creature."""
+    return PIXEL[name](sleep=sleep).render()
+
+
 def render(name, out_dir, sleep=False):
+    if name in PIXEL:
+        path = os.path.join(out_dir, name + ('_sleep' if sleep else '') + '.png')
+        PIXEL[name](sleep=sleep).image().save(path)
+        return path
     svg = Svg()
     CREATURES[name](svg, sleep=sleep) if sleep else CREATURES[name](svg)
     path = os.path.join(out_dir, name + ('_sleep' if sleep else '') + '.svg')
@@ -624,7 +661,7 @@ def render(name, out_dir, sleep=False):
 if __name__ == '__main__':
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    for n in CREATURES:
+    for n in list(PIXEL) + list(CREATURES):
         render(n, out)
     render('sproutle', out, sleep=True)
-    print('rendered', list(CREATURES) + ['sproutle_sleep'])
+    print('rendered', list(PIXEL) + list(CREATURES) + ['sproutle_sleep'])
