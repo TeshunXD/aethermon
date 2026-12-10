@@ -13,6 +13,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 
+from palette import C
+
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'art_menu'
 W, H = 1280, 960
 AW, AH = 320, 240                             # art grid
@@ -20,32 +22,27 @@ K = W // AW                                   # costume px per art px
 FONTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fonts') + os.sep
 
 
-def hexc(h, a=255):
-    h = h.lstrip('#')
-    return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16), a)
+# ---------------------------------------------------------------- colours: master palette only (tools/palette.py)
+SKY_TOP = SKY = C['ink']
+CLOUD, RIDGE, STAR = C['slate'], C['soot'], C['stone']
+ROCK = dict(light=C['tan'], base=C['earth'], shadow=C['soot'], line=C['ink'])
+CONC = dict(light=C['silver'], base=C['stone'], shadow=C['iron'], line=C['ink'])
+TUNNEL = C['ink']
+CRYS = dict(light=C['mint'], base=C['sky'], shadow=C['cobalt'], line=C['ink'])
+GROUND, GROUND_DARK, HAZE = C['night'], C['ink'], C['earth']
+POOL = C['plum']
+WOOD = dict(light=C['tan'], base=C['wood'], shadow=C['earth'], line=C['soot'])
+LAMP = dict(light=C['cream'], base=C['sun'], shadow=C['ochre'], line=C['soot'])
+HAZARD_BLACK = C['ink']
 
-
-# ---------------------------------------------------------------- palette (docs/STYLE.md)
-SKY_TOP, SKY = hexc('#000000'), hexc('#05060c')
-CLOUD, RIDGE, STAR = hexc('#1e1e20'), hexc('#151318'), hexc('#5c5f78')
-ROCK = dict(light=hexc('#5c4948'), base=hexc('#38221d'), shadow=hexc('#2a1a11'), line=hexc('#100804'))
-CONC = dict(light=hexc('#a7a8ae'), base=hexc('#7c7e86'), shadow=hexc('#4a4b52'), line=hexc('#1e1e24'))
-TUNNEL = hexc('#10101a')
-CRYS = dict(light=hexc('#9ab4ff'), base=hexc('#5878e8'), shadow=hexc('#2f4cc8'), line=hexc('#141c4a'))
-GROUND, GROUND_DARK, HAZE = hexc('#2a1c24'), hexc('#181313'), hexc('#351f34')
-WOOD = dict(light=hexc('#7a4a26'), base=hexc('#5a3418'), shadow=hexc('#3c220e'), line=hexc('#1c0e04'))
-LAMP = dict(light=hexc('#f1e3a3'), base=hexc('#d3c383'), shadow=hexc('#937b23'), line=hexc('#2a2410'))
-HAZARD_BLACK = hexc('#1a1410')
-
-# UI colours (from refs/main_menu.png)
-BTN, BTN_HOVER, BTN_EDGE = hexc('#1d7a7f'), hexc('#2a9a9f'), hexc('#1d4848')
-WHITE, TEXT_OFF = hexc('#ffffff'), hexc('#6eb3b7')
-PANEL, PANEL_HEAD, PANEL_TEXT, THUMB = hexc('#202020', 240), hexc('#333333'), hexc('#a2a2a2'), hexc('#5a5a5a')
-LOGO_BANDS = [(0.30, hexc('#fac120')), (0.70, hexc('#f2a127')), (1.01, hexc('#dd9b2c'))]
-LOGO_EXTRUDE, LOGO_LINE, LOGO_RING = hexc('#b07624'), hexc('#1a272b'), hexc('#285a59')
-MINT, MINT_LINE = hexc('#cefdf8'), hexc('#1e5955')
-SIGN = dict(fill=hexc('#312032'), stripe=hexc('#1d1321'), border=hexc('#9f8696'), top=hexc('#b0628e'), face=hexc('#784d69'))
-MOTES = (hexc('#9ab4ff'), hexc('#cfb8ff'))
+BTN, BTN_HOVER, BTN_EDGE = C['sea'], C['lagoon'], C['abyss']
+WHITE, TEXT_OFF = C['white'], C['foam']
+PANEL, PANEL_HEAD, PANEL_TEXT, THUMB = C['ink'], C['slate'], C['silver'], C['iron']
+LOGO_BANDS = [(0.30, C['sun']), (0.70, C['amber']), (1.01, C['honey'])]
+LOGO_EXTRUDE, LOGO_LINE, LOGO_RING = C['ochre'], C['ink'], C['abyss']
+MINT, MINT_LINE = C['mint'], C['ink']
+SIGN = dict(fill=C['night'], stripe=C['ink'], border=C['silver'], top=C['orchid'], face=C['plum'])
+MOTES = (C['mint'], C['sky'])
 
 
 def russo(size):
@@ -150,7 +147,7 @@ def paint_scene():
     band += [(AW, 206), (AW, 210)] + [(x, 208 + rng.choice((0, 2, 4))) for x in range(AW, -1, -16)]
     d.polygon(band, fill=HAZE)
     for lx in (100, 220):                                                   # flat lamp pools
-        d.ellipse([lx - 20, 176, lx + 20, 186], fill=HAZE)
+        d.ellipse([lx - 20, 176, lx + 20, 186], fill=POOL)
     for _ in range(40):                                                     # gravel
         x, y = rng.randrange(AW), rng.randrange(180, AH)
         d.point((x, y), fill=ROCK['shadow'] if y < 214 else ROCK['base'])
@@ -239,7 +236,7 @@ def paint_scene():
         for vy in range(204, 214, 3):
             dr.line([(32, vy), (46, vy)], fill=HAZARD_BLACK)
         dr.rectangle([50, 204, 56, 210], fill=HAZARD_BLACK)
-        dr.point((52, 206), fill=hexc('#e05030'))
+        dr.point((52, 206), fill=C['coral'])
         for k in range(28, 60, 6):
             dr.polygon([(k, 224), (k + 3, 219), (k + 5, 219), (k + 2, 224)], fill=HAZARD_BLACK)
     prop(img, generator, LAMP['line'])
@@ -434,8 +431,9 @@ def compose(scene, logo, plate, state):
 
 
 def dim(img):
+    """Behind a modal: a flat 60% ink layer (the one blend the palette rules allow), no blur."""
     out = img.copy()
-    out.alpha_composite(Image.new('RGBA', img.size, (0, 0, 0, 153)))           # flat 60% black, no blur
+    out.alpha_composite(Image.new('RGBA', img.size, C['ink'][:3] + (153,)))
     return out
 
 
