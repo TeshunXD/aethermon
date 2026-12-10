@@ -216,7 +216,6 @@
       this.map = null;
       this.scale = 1.4;
       this.layers = [];          // { sprite, suffix } — follow the camera, costume = level + suffix
-      this.overlays = [];        // { sprite, level } — follow the camera, shown only on one level
       this.obstacles = [];       // { vis, x, y, hw, hh, levels: Set | null }
 
       this.body = { x: 0, y: 0 };
@@ -248,7 +247,6 @@
           { blockType: Scratch.BlockType.LABEL, text: 'Setup' },
           { opcode: 'setWorldScale', blockType: Scratch.BlockType.COMMAND, text: 'set world scale to [SCALE] %', arguments: { SCALE: { type: Scratch.ArgumentType.NUMBER, defaultValue: 140 } } },
           { opcode: 'bindLayer', blockType: Scratch.BlockType.COMMAND, text: 'draw level layer [SUFFIX] with sprite [SPRITE]', arguments: { SUFFIX: { type: Scratch.ArgumentType.STRING, defaultValue: '_floor' }, SPRITE: { type: Scratch.ArgumentType.STRING, defaultValue: 'World' } } },
-          { opcode: 'bindOverlay', blockType: Scratch.BlockType.COMMAND, text: 'draw sprite [SPRITE] on level [LEVEL] only', arguments: { SPRITE: { type: Scratch.ArgumentType.STRING, defaultValue: 'TownHD' }, LEVEL: { type: Scratch.ArgumentType.STRING, defaultValue: 'mitis' } } },
           { opcode: 'addObstacle', blockType: Scratch.BlockType.COMMAND, text: 'add obstacle: shown [VIS] x [X] y [Y] half size [HW] by [HH] on levels [LEVELS]', arguments: { VIS: { type: Scratch.ArgumentType.STRING, defaultValue: 'MomVis' }, X: { type: Scratch.ArgumentType.STRING, defaultValue: 'MomX' }, Y: { type: Scratch.ArgumentType.STRING, defaultValue: 'MomY' }, HW: { type: Scratch.ArgumentType.NUMBER, defaultValue: 11 }, HH: { type: Scratch.ArgumentType.NUMBER, defaultValue: 7 }, LEVELS: { type: Scratch.ArgumentType.STRING, defaultValue: '*' } } },
           { opcode: 'clearBindings', blockType: Scratch.BlockType.COMMAND, text: 'clear layers and obstacles' },
           { blockType: Scratch.BlockType.LABEL, text: 'Running' },
@@ -287,11 +285,6 @@
       this.layers.push({ sprite, suffix: Scratch.Cast.toString(SUFFIX) });
     }
 
-    bindOverlay ({ SPRITE, LEVEL }) {
-      const sprite = Scratch.Cast.toString(SPRITE);
-      this.overlays = this.overlays.filter((o) => o.sprite !== sprite);
-      this.overlays.push({ sprite, level: Scratch.Cast.toString(LEVEL) });
-    }
 
     addObstacle ({ VIS, X, Y, HW, HH, LEVELS: levels }) {
       const list = Scratch.Cast.toString(levels).split(',').map((s) => s.trim()).filter(Boolean);
@@ -307,7 +300,6 @@
 
     clearBindings () {
       this.layers = [];
-      this.overlays = [];
       this.obstacles = [];
     }
 
@@ -544,12 +536,14 @@
     drawLayers (levelChanged) {
       const gx = -this.cam.x * this.scale;
       const gy = -this.cam.y * this.scale;
-      const size = this.scale * 100;
       const place = (target, costumeName) => {
-        if (costumeName !== null) {
-          const index = target.getCostumeIndexByName(costumeName);
-          if (index >= 0 && index !== target.currentCostume) target.setCostume(index);
-        }
+        const index = target.getCostumeIndexByName(costumeName);
+        if (index >= 0 && index !== target.currentCostume) target.setCostume(index);
+        // A layer costume covers its level's bounds. Pixel-art layers are stored at their art grid
+        // (fewer pixels than world units), so stretch them to the bounds; for the others this is 1.
+        const skin = runtime.renderer && runtime.renderer._allSkins[target.getCostumes()[target.currentCostume].skinId];
+        const fit = this.map && skin ? (this.map.bounds[2] - this.map.bounds[0]) / skin.size[0] : 1;
+        const size = this.scale * 100 * (Math.abs(fit - 1) < 0.01 ? 1 : fit);
         if (target.size !== size) {
           target.size = size;
           target.updateAllDrawableProperties();
@@ -563,13 +557,6 @@
         const exists = target.getCostumeIndexByName(name) >= 0;
         if (levelChanged || target.visible !== exists) target.setVisible(exists);
         if (exists) place(target, name);
-      }
-      for (const overlay of this.overlays) {
-        const target = runtime.getSpriteTargetByName(overlay.sprite);
-        if (!target) continue;
-        const show = this.levelName === overlay.level;
-        if (target.visible !== show) target.setVisible(show);
-        if (show) place(target, null);
       }
     }
 

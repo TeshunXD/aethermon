@@ -1,11 +1,22 @@
-"""Paint the merged Route 1 + Mitis Town world (floor, canopy roof, collision) at 1 px per world unit.
+"""Paint Route 1 + Mitis Town as one pixel-art world (rules: docs/STYLE.md, "Overworld").
 
-Route 1 is drawn in Mitis Town's own style so the two read as one place:
-  * the road uses the town road's exact width and colour bands (77 units across),
-  * the grass uses the town's grass colour,
-  * trees are single round canopies with a clover highlight plus spiky pines, the same size as the
-    town's, placed with a minimum spacing (no stacked circles) and kept clear of the town's border.
-The town itself is pasted in from the game's TownHD / TownRoofHD art and its original collision.
+The world is 5280 x 2400 units. It is painted on an art grid of 2 units per art pixel (2640 x 1200)
+with the 32-colour master palette only, and shipped at that size (bitmap resolution 1/2), so the GPU
+texture holds each art pixel once.
+
+How it is built:
+  1. A material map (grass, dirt road, asphalt, water, waterfall, cliff, plaza, paving, bridge, tall
+     grass) covers the whole world. Route 1's road and meadows come from the route layout below;
+     the town's materials are read from the layout of the game's original town picture
+     (base.sb3 TownHD), so roads, river and cliffs stay where the town's collision expects them.
+  2. One renderer textures each material the same way everywhere, so Route 1 and the town meet
+     without a seam.
+  3. Houses, fences, the lab and props are drawn from the town's collision shapes, so walls match
+     what blocks the player exactly.
+  4. Trees go on the roof layer, only where the camera can see them; each one is drawn from its own
+     random lumps, so no two are alike.
+The collision mask is built exactly as before (route corridor, signs, briars, gate, tree trunks, the
+town's own mask); tools/route1_trees.json fixes the Route 1 tree positions it depends on.
 
 usage: world_art.py <base.sb3> <out_dir>
 """
@@ -18,41 +29,41 @@ import sys
 import zipfile
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageDraw
+from scipy import ndimage
+
+from palette import C, RAMPS
 
 Image.MAX_IMAGE_PIXELS = None
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 W, H = 5280, 2400
+G = 2                                     # world units per art pixel
+AW, AH = W // G, H // G
 MX0, MY0 = 3680, 1177                     # Mitis Town's top-left corner (its area is 1600 x 1000)
 MX1, MY1 = MX0 + 1600, MY0 + 1000
-OX, OY = MX0 + 800, MY0 + 500             # world origin = town centre
-S = 1.5                                   # supersampling while painting
-POPB = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fonts', 'Poppins-Bold.ttf')
 
-# Town road bands (measured from the town art): outer verge, mid band, surface.
-ROAD = [(77, (153, 118, 80)), (63, (190, 154, 106)), (53, (202, 168, 120))]
-SIDE_ROAD = [(56, (153, 118, 80)), (44, (190, 154, 106)), (36, (202, 168, 120))]
-GRASS = (78, 140, 58)                       # the town's open-grass colour
-TUFT = (64, 128, 50)
-TUFT_LIGHT = (100, 168, 74)
-BLEND = 32                                  # units of grass cross-fade inside the town's west edge
-SHADOW = (14, 44, 20)
-
-GREENS = [(40, 114, 50), (42, 120, 53), (45, 127, 69), (34, 108, 56)]   # sampled from the town's canopies
-AUTUMN = [(204, 64, 56), (230, 146, 50), (236, 194, 70), (194, 90, 48)]
-PINE = ((30, 98, 58), (48, 124, 72))
+# ---------------------------------------------------------------- palette as indices (the canvas is an 'L' image of indices)
+NAMES = list(C)
+IDX = {n: i for i, n in enumerate(NAMES)}
+CLEAR = 255                               # transparent, roof layer only
+LUT = np.zeros((256, 4), np.uint8)
+for n, i in IDX.items():
+    LUT[i] = C[n]
 
 
-def U(v):
-    return int(round(v * S))
+def down(name, steps=1):
+    """One step darker on the colour's ramp (used for shade and cast shadows)."""
+    for ramp in RAMPS.values():
+        names = [n for n, _ in ramp]
+        if name in names:
+            return names[min(len(names) - 1, names.index(name) + steps)]
+    return name
 
 
-def noise(w, h, cell, seed):
-    rng = np.random.RandomState(seed)
-    small = rng.rand(h // cell + 3, w // cell + 3).astype(np.float32)
-    im = Image.fromarray((small * 255).astype(np.uint8)).resize((w + cell * 2, h + cell * 2), Image.BICUBIC)
-    return np.asarray(im.crop((0, 0, w, h))).astype(np.float32) / 255.0
-
+SHADOW_LUT = np.arange(256, dtype=np.uint8)
+for n, i in IDX.items():
+    SHADOW_LUT[i] = IDX[down(n)]
 
 # ---------------------------------------------------------------- route layout (unchanged from the game's map)
 P = [(3680, 1700), (2700, 1700), (2300, 1560), (1500, 1560), (1150, 1300), (1150, 900), (1500, 620), (2400, 620),
@@ -96,10 +107,6 @@ def dist_path(x, y):
     return float(np.min(np.hypot(DPA[:, 0] - x, DPA[:, 1] - y)))
 
 
-def dist_side(x, y):
-    return float(np.min(np.hypot(DSIDE[:, 0] - x, DSIDE[:, 1] - y)))
-
-
 def grass_circles():
     out = []
     for patch in SEEDS:
@@ -117,55 +124,6 @@ def grass_circles():
 
 
 CIRC = grass_circles()
-
-
-def in_grass(x, y, m=0):
-    return any(math.hypot(x - cx, y - cy) < r + m for cx, cy, r in CIRC)
-
-
-def near_town(x, y, pad):
-    return MX0 - pad < x < MX1 + pad and MY0 - pad < y < MY1 + pad
-
-
-# ---------------------------------------------------------------- tree art
-def round_tree(radius, color, rng, k=4):
-    """Town-style canopy: one outlined circle, darker rim, clover highlight to the upper left."""
-    size = int(radius * 2 + 6)
-    im = Image.new('RGBA', (size * k, size * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = size * k / 2
-    r = radius * k
-    rim = tuple(int(v * 0.62) for v in color)
-    d.ellipse([c - r, c - r, c + r, c + r], fill=rim + (255,))
-    d.ellipse([c - r * 0.9, c - r * 0.9, c + r * 0.9, c + r * 0.9], fill=color + (255,))
-    light = tuple(min(255, int(v * 1.22 + 14)) for v in color)
-    hx, hy = c - r * 0.22, c - r * 0.18
-    for ang in (0.2, 2.3, 4.3):
-        a = ang + rng.uniform(-0.3, 0.3)
-        bx, by, br = hx + math.cos(a) * r * 0.2, hy + math.sin(a) * r * 0.2, r * rng.uniform(0.2, 0.26)
-        d.ellipse([bx - br, by - br, bx + br, by + br], fill=light + (235,))
-    return im.resize((int(size * S), int(size * S)), Image.LANCZOS)
-
-
-def pine(radius, rng, k=4, points=9):
-    size = int(radius * 2 + 6)
-    im = Image.new('RGBA', (size * k, size * k), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = size * k / 2
-    turn = rng.uniform(0, math.pi)
-
-    def star(rad, inner, color):
-        pts = []
-        for i in range(points * 2):
-            rr = rad if i % 2 == 0 else rad * inner
-            a = turn + i * math.pi / points
-            pts.append((c + math.cos(a) * rr, c + math.sin(a) * rr))
-        d.polygon(pts, fill=color + (255,))
-
-    star(radius * k, 0.62, tuple(int(v * 0.65) for v in PINE[0]))
-    star(radius * k * 0.86, 0.62, PINE[0])
-    star(radius * k * 0.45, 0.6, PINE[1])
-    return im.resize((int(size * S), int(size * S)), Image.LANCZOS)
 
 
 def route_free():
@@ -204,7 +162,6 @@ def sight_mask(town_walkable):
     walk[MY0 // k:MY0 // k + tw.shape[0], MX0 // k:MX0 // k + tw.shape[1]] |= tw
     la = int(LOOKAHEAD / k) * 2 + 1
     centres = cv2.dilate(walk.astype(np.uint8), np.ones((la, la), np.uint8)) > 0
-    # the camera is clamped inside the map, so positions near an edge are pushed inward
     hw, hh = int(VIEW_HALF_W / k), int(VIEW_HALF_H / k)
     gh, gw = centres.shape
     clamped = centres.copy()
@@ -222,188 +179,721 @@ def sight_mask(town_walkable):
     return cv2.dilate(clamped.astype(np.uint8), kernel) > 0
 
 
-def place_trees(rng, visible=None):
-    """Even forest: jittered candidates, accepted only with clear space around them."""
-    cell = 26
-    grid = {}
-    trees = []
-
-    def fits(x, y, r):
-        gx, gy = int(x // cell), int(y // cell)
-        for i in range(gx - 3, gx + 4):
-            for j in range(gy - 3, gy + 4):
-                for (tx, ty, tr) in grid.get((i, j), ()):
-                    if math.hypot(x - tx, y - ty) < (r + tr) * 0.74:
-                        return False
-        return True
-
-    cands = [(x + rng.uniform(-8, 8), y + rng.uniform(-8, 8)) for x in range(-10, W + 20, 18) for y in range(-10, H + 20, 18)]
-    rng.shuffle(cands)
-    for (x, y) in cands:
-        r = rng.uniform(16, 27)
-        if visible is not None:
-            gx, gy = int(x // SIGHT_STEP), int(y // SIGHT_STEP)
-            if not (0 <= gy < visible.shape[0] and 0 <= gx < visible.shape[1]) or not visible[gy, gx]:
-                continue
-        if near_town(x, y, r + 2):
-            continue
-        edge = 98 + rng.uniform(0, 26)                       # ragged forest edge along the road
-        near = min(1.0, max(0.0, (x - (MX0 - 260)) / 260))    # by the town the trees come closer, like the town's own
-        near = near * near * (3 - 2 * near)
-        edge = edge * (1 - near) + (70 + rng.uniform(0, 12)) * near
-        if dist_path(x, y) < edge or (dist_side(x, y) < 66 and y < BRIAR[1] + 40):
-            continue
-        if in_grass(x, y, r + 18):
-            continue
-        if any(math.hypot(x - tx, y - ty) < 62 for tx, ty in TRAINERS) or math.hypot(x - GUARD[0], y - GUARD[1]) < 90:
-            continue
-        if any(math.hypot(x - sx, (y - sy) * 1.3) < 80 for sx, sy, _, _ in SIGNS) or math.hypot(x - BRIAR[0], y - BRIAR[1]) < 70:
-            continue
-        if not fits(x, y, r):
-            continue
-        trees.append((x, y, r))
-        grid.setdefault((int(x // cell), int(y // cell)), []).append((x, y, r))
-    return trees
+def visible_at(visible, x, y):
+    gx, gy = int(x // SIGHT_STEP), int(y // SIGHT_STEP)
+    return 0 <= gy < visible.shape[0] and 0 <= gx < visible.shape[1] and visible[gy, gx]
 
 
-class Groves:
-    """Low-frequency fields so autumn colour comes in groves of one hue, not scattered per tree."""
-    def __init__(self, seed=8, cell=340):
-        r = np.random.RandomState(seed)
-        self.cell = cell
-        self.amount = r.rand(H // cell + 3, W // cell + 3)
-        self.hue = r.randint(0, len(AUTUMN), (H // cell + 3, W // cell + 3))
+# ---------------------------------------------------------------- the town's layout, read from the original picture
+GRASS, DIRT, ASPH, DASH, WATER, FALL, CLIFF, PLAZA, PATH, BRIDGE, MEADOW = range(11)
 
-    def _sample(self, grid, x, y):
-        gx, gy = x / self.cell, y / self.cell
-        i, j = int(gx), int(gy)
-        fx, fy = gx - i, gy - j
-        fx, fy = fx * fx * (3 - 2 * fx), fy * fy * (3 - 2 * fy)
-        top = grid[j, i] * (1 - fx) + grid[j, i + 1] * fx
-        bottom = grid[j + 1, i] * (1 - fx) + grid[j + 1, i + 1] * fx
-        return top * (1 - fy) + bottom * fy
 
-    def kind(self, x, y, rng):
-        if rng.random() < 0.2:
-            return 'pine', None
-        toward_town = min(1.0, max(0.0, (x - 600) / (MX0 - 600)))
-        threshold = 0.6 + 0.3 * toward_town                    # fewer, smaller groves near the green town
-        f = (self._sample(self.amount, max(0, x), max(0, y)) - threshold + 0.1) / 0.24
-        f = min(1.0, max(0.0, f))
-        if rng.random() < 0.05 + 0.7 * f * f * (3 - 2 * f):      # soft grove edges plus a light scatter
-            hue = self.hue[int(max(0, y) / self.cell + 0.5), int(max(0, x) / self.cell + 0.5)]
-            return 'round', AUTUMN[hue]
-        return 'round', rng.choice(GREENS)
+def town_materials(town_rgb):
+    """Material label per town unit (1600 x 1000) from the colours of the original town picture."""
+    a = town_rgb.astype(np.int32)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    lab = np.full(r.shape, GRASS, np.uint8)
+    grey = (abs(r - g) < 14) & (abs(g - b) < 18)
+    lab[grey & (r > 45) & (r < 90)] = ASPH
+    lab[(r > 200) & (g > 190) & (b < 175) & (r - b > 40)] = DASH
+    lab[(r > 150) & (r > g) & (g > b) & (r - b > 45) & (g > 110)] = DIRT
+    lab[(r > 150) & (r - b < 40) & (r - b > 5) & (g > 140) & ~grey] = PATH
+    lab[(r > 190) & (g > 190) & (b > 195) & (abs(r - g) < 12)] = PLAZA
+    lab[(b > 150) & (b > r + 60) & (b > g + 15)] = WATER
+    lab[(b > 200) & (r > 150) & (b >= g) & (g > r)] = FALL
+    brown = (r > g + 12) & (g > b) & (r < 165) & (r > 70)
+    # cliffs are the big brown areas; thin brown things (fences, posts) are not
+    big = ndimage.binary_opening(brown, structure=np.ones((9, 9)))
+    lab[ndimage.binary_dilation(big, structure=np.ones((5, 5))) & brown] = CLIFF
+    lab[ndimage.binary_closing(lab == CLIFF, structure=np.ones((7, 7)))] = CLIFF
+    return lab
+
+
+def bridge_box(town_rgb):
+    """The plank bridge: the bright brown block where the dirt road meets the asphalt."""
+    a = town_rgb.astype(np.int32)
+    r, g, b = a[..., 0], a[..., 1], a[..., 2]
+    planks = (abs(r - 0x98) < 24) & (abs(g - 0x67) < 22) & (abs(b - 0x38) < 22)
+    planks[:, :150] = False
+    planks[:, 360:] = False
+    planks[:420] = False
+    planks[620:] = False
+    ys, xs = np.where(ndimage.binary_opening(planks, structure=np.ones((5, 5))))
+    return xs.min(), ys.min(), xs.max(), ys.max()
+
+
+# ---------------------------------------------------------------- pixel font (signs)
+FONT = {
+    'A': ['010', '101', '111', '101', '101'], 'B': ['110', '101', '110', '101', '110'], 'C': ['011', '100', '100', '100', '011'],
+    'D': ['110', '101', '101', '101', '110'], 'E': ['111', '100', '110', '100', '111'], 'G': ['011', '100', '101', '101', '011'],
+    'H': ['101', '101', '111', '101', '101'], 'I': ['111', '010', '010', '010', '111'], 'L': ['100', '100', '100', '100', '111'],
+    'M': ['10001', '11011', '10101', '10001', '10001'], 'N': ['1001', '1101', '1011', '1001', '1001'],
+    'O': ['010', '101', '101', '101', '010'], 'R': ['110', '101', '110', '101', '101'], 'S': ['011', '100', '010', '001', '110'],
+    'T': ['111', '010', '010', '010', '010'], 'U': ['101', '101', '101', '101', '111'], 'W': ['10001', '10001', '10101', '11011', '10001'],
+    'Y': ['101', '101', '010', '010', '010'], 'F': ['111', '100', '110', '100', '100'], 'P': ['110', '101', '110', '100', '100'],
+    '1': ['010', '110', '010', '010', '111'], ' ': ['00', '00', '00', '00', '00'],
+}
+
+
+def text_width(text):
+    return sum(len(FONT[c][0]) + 1 for c in text) - 1
+
+
+def draw_text(d, x, y, text, colour):
+    for c in text:
+        for j, row in enumerate(FONT[c]):
+            for i, bit in enumerate(row):
+                if bit == '1':
+                    d.point((x + i, y + j), fill=IDX[colour])
+        x += len(FONT[c][0]) + 1
+
+
+# ---------------------------------------------------------------- helpers on index canvases
+def outline_mask(mask):
+    """4-neighbour ring just outside a boolean mask."""
+    ring = np.zeros_like(mask)
+    ring[1:, :] |= mask[:-1, :]
+    ring[:-1, :] |= mask[1:, :]
+    ring[:, 1:] |= mask[:, :-1]
+    ring[:, :-1] |= mask[:, 1:]
+    return ring & ~mask
+
+
+def edge_in(mask):
+    """Pixels of the mask that touch something outside it (4-neighbour)."""
+    return mask & outline_mask(~mask)
+
+
+class Sprite:
+    """A small index canvas for a prop: draw parts, then outline it (the material's darkest colour)."""
+    def __init__(self, w, h):
+        self.im = Image.new('L', (w, h), CLEAR)
+        self.d = ImageDraw.Draw(self.im)
+
+    def a(self):
+        return np.array(self.im)
+
+    def outline(self, colour):
+        a = self.a()
+        ring = outline_mask(a != CLEAR)
+        a[ring] = IDX[colour]
+        self.im = Image.fromarray(a)
+        self.d = ImageDraw.Draw(self.im)
+        return self
+
+
+def stamp(canvas, spr, x, y):
+    """Paste a sprite (index image, CLEAR = transparent) into a canvas array at art (x, y)."""
+    a = spr.a() if isinstance(spr, Sprite) else spr
+    h, w = a.shape
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(canvas.shape[1], x + w), min(canvas.shape[0], y + h)
+    if x1 <= x0 or y1 <= y0:
+        return
+    sub = a[y0 - y:y1 - y, x0 - x:x1 - x]
+    view = canvas[y0:y1, x0:x1]
+    view[sub != CLEAR] = sub[sub != CLEAR]
+
+
+def shade_under(canvas, mask_img, x, y):
+    """Cast a hard shadow: canvas pixels under the mask go one step down their ramp."""
+    m = np.array(mask_img) > 0
+    h, w = m.shape
+    x0, y0 = max(0, x), max(0, y)
+    x1, y1 = min(canvas.shape[1], x + w), min(canvas.shape[0], y + h)
+    if x1 <= x0 or y1 <= y0:
+        return
+    sub = m[y0 - y:y1 - y, x0 - x:x1 - x]
+    view = canvas[y0:y1, x0:x1]
+    view[sub] = SHADOW_LUT[view[sub]]
+
+
+# ---------------------------------------------------------------- materials -> pixels
+def render_ground(lab, rng):
+    """Texture every material the same way everywhere (no seams between the route and the town)."""
+    F = np.full(lab.shape, IDX['grass'], np.uint8)
+    noise = rng.rand(*lab.shape)
+    ys, xs = np.mgrid[0:lab.shape[0], 0:lab.shape[1]]
+
+    # grass: flat, with small tufts (a moss V and, sometimes, a lime tip) scattered on a jittered grid
+    g = lab == GRASS
+    tuft = g & (noise < 0.022)
+    tuft[:2] = tuft[-2:] = False
+    tuft[:, :2] = tuft[:, -2:] = False
+    ty, tx = np.where(tuft)
+    for y, x in zip(ty, tx):
+        F[y, x] = IDX['moss']
+        F[y - 1, x - 1] = F[y - 1, x + 1] = IDX['moss'] if g[y - 1, x - 1] and g[y - 1, x + 1] else F[y - 1, x]
+        if noise[y, x] < 0.006 and g[y - 2, x]:
+            F[y - 2, x] = IDX['lime']
+    # tall grass meadows: staggered rows of blades (lime tip, grass stem) over moss, a pine rim
+    m = lab == MEADOW
+    F[m] = IDX['moss']
+    row = (ys % 4 == 0)
+    tip = m & row & (((xs + (ys // 4) * 2) % 4) == 0)
+    F[tip] = IDX['lime']
+    F[np.roll(tip, 1, 0) & m] = IDX['grass']
+    F[np.roll(tip, 1, 1) & m & ~tip] = IDX['grass']
+    F[np.roll(tip, 2, 0) & m] = IDX['pine']
+    F[edge_in(m)] = IDX['pine']
+
+    # dirt road: ochre surface, pebbles in 2 px clusters (honey on top, tan under), a tan rim, moss outside
+    d = (lab == DIRT)
+    F[d] = IDX['ochre']
+    peb = d & (noise > 0.992)
+    F[peb] = IDX['honey']
+    F[np.roll(peb, 1, 1) & d] = IDX['honey']
+    F[np.roll(peb, 1, 0) & d & ~peb] = IDX['tan']
+    F[np.roll(np.roll(peb, 1, 0), 1, 1) & d] = IDX['tan']
+    rut = d & (noise < 0.006)
+    F[rut | (np.roll(rut, 1, 1) & d) | (np.roll(rut, 2, 1) & d)] = IDX['tan']
+    F[edge_in(d)] = IDX['tan']
+    F[outline_mask(d) & (lab == GRASS)] = IDX['moss']
+
+    # asphalt: slate, stone kerb on its edges, cream centre dashes where the town had them
+    a = (lab == ASPH) | (lab == DASH)
+    F[a] = IDX['slate']
+    F[a & (noise < 0.015)] = IDX['iron']
+    F[edge_in(a)] = IDX['stone']
+    F[lab == DASH] = IDX['cream']
+
+    # paving (house paths) and the lab plaza: tiles with grout lines
+    pv = lab == PATH
+    F[pv] = IDX['silver']
+    F[pv & (((xs % 5) == 0) | ((ys + (xs // 5) * 2) % 5 == 0))] = IDX['stone']
+    pl = lab == PLAZA
+    F[pl] = IDX['silver']
+    F[pl & (((xs % 8) == 0) | ((ys % 8) == 0))] = IDX['stone']
+    F[edge_in(pv | pl)] = IDX['stone']
+
+    # water: sea, short lagoon ripples, a few foam glints, an abyss bank line
+    w = lab == WATER
+    F[w] = IDX['sea']
+    rip = w & (noise < 0.03)
+    for k in range(1, 4):
+        rip |= np.roll(rip, 1, 1) & w
+    F[rip] = IDX['lagoon']
+    F[w & (noise > 0.996)] = IDX['foam']
+    F[edge_in(w)] = IDX['abyss']
+    # waterfall: vertical stripes of white, mint and foam
+    f = lab == FALL
+    F[f] = IDX['mint']
+    F[f & ((xs + (ys // 6)) % 5 == 0)] = IDX['white']
+    F[f & ((xs + (ys // 4)) % 7 == 3)] = IDX['foam']
+
+    # cliffs (terrain, no outline): earth face, long soot strata, lit tan top rim, soot foot
+    c = lab == CLIFF
+    F[c] = IDX['earth']
+    wob = (np.sin(xs / 9.0 + (ys // 7)) * 1.5).astype(np.int32)
+    strata = c & (((ys + wob) % 7) == 0)
+    F[strata & (noise < 0.85)] = IDX['soot']
+    F[c & (((ys + wob) % 7) == 1) & (noise < 0.25)] = IDX['wood']
+    top = c & ~np.roll(c, 1, 0)
+    F[top | (np.roll(top, 1, 0) & c)] = IDX['tan']
+    foot = c & ~np.roll(c, -1, 0)
+    F[foot] = IDX['soot']
+    return F
+
+
+def bridge_sprite(w, h):
+    s = Sprite(w, h)
+    s.d.rectangle([0, 0, w - 1, h - 1], fill=IDX['tan'])
+    for x in range(2, w, 3):
+        s.d.line([(x, 0), (x, h - 1)], fill=IDX['wood'])
+    for y in (0, h - 1):
+        s.d.line([(0, y), (w - 1, y)], fill=IDX['wood'])
+        for x in range(1, w, 7):
+            s.d.rectangle([x, y - 1, x + 1, y], fill=IDX['earth'])
+    return s.outline('soot')
+
+
+# ---------------------------------------------------------------- buildings and props
+WALLS = [('sea', 'lagoon', 'abyss'), ('cobalt', 'sky', 'ink'), ('honey', 'sun', 'ochre'),
+         ('plum', 'orchid', 'night'), ('red', 'coral', 'maroon'), ('orchid', 'coral', 'plum')]
+
+
+def house_sprite(w, h, walls, door_x, door_south, rng):
+    """3/4 view: a dark shingle roof over a coloured front wall with white trim, windows and a door."""
+    base, light, dark = walls
+    s = Sprite(w, h)
+    d = s.d
+    roof_h = int(h * 0.58)
+    # wall
+    d.rectangle([1, roof_h, w - 2, h - 1], fill=IDX[base])
+    d.rectangle([1, roof_h, w - 2, roof_h + 1], fill=IDX[dark])                    # shade under the eave
+    d.rectangle([1, roof_h, 2, h - 1], fill=IDX['white'])                          # trim at the corners
+    d.rectangle([w - 3, roof_h, w - 2, h - 1], fill=IDX['white'])
+    d.rectangle([1, h - 2, w - 2, h - 1], fill=IDX['stone'])                       # footing
+    # windows with red awnings (as on the refs' houses)
+    for wx in [x for x in (6, w // 2 - 14, w // 2 + 8, w - 16) if abs(x + 5 - door_x) > 9]:
+        y0 = roof_h + 5
+        d.rectangle([wx, y0, wx + 9, y0 + 7], fill=IDX['white'])
+        d.rectangle([wx + 1, y0 + 1, wx + 8, y0 + 6], fill=IDX['sky'])
+        d.point((wx + 2, y0 + 2), fill=IDX['mint'])
+        d.line([(wx + 5, y0 + 1), (wx + 5, y0 + 6)], fill=IDX['white'])
+        d.rectangle([wx - 1, y0 - 2, wx + 10, y0 - 1], fill=IDX['coral'])
+        for k in range(0, 12, 2):
+            d.point((wx - 1 + k, y0 - 1), fill=IDX['red'])
+    if door_south:
+        d.rectangle([door_x - 4, h - 13, door_x + 4, h - 2], fill=IDX['white'])
+        d.rectangle([door_x - 3, h - 12, door_x + 3, h - 2], fill=IDX['wood'])
+        d.rectangle([door_x - 2, h - 11, door_x + 2, h - 7], fill=IDX['tan'])
+        d.point((door_x + 2, h - 6), fill=IDX['sun'])
+    # roof: lit upper slope, shaded lower slope with shingle rows, a stone ridge, a chimney
+    ridge = roof_h * 2 // 5
+    d.rectangle([0, 0, w - 1, roof_h], fill=IDX['iron'])
+    d.rectangle([0, 0, w - 1, ridge], fill=IDX['stone'])
+    for y in range(ridge + 3, roof_h, 3):                                         # shingle rows, staggered joints
+        off = (y // 3) % 2 * 3
+        d.line([(0, y), (w - 1, y)], fill=IDX['slate'])
+        for x in range(off, w, 6):
+            d.point((x, y - 1), fill=IDX['slate'])
+    for y in range(3, ridge, 3):
+        off = (y // 3) % 2 * 3
+        d.line([(0, y), (w - 1, y)], fill=IDX['iron'])
+        for x in range(off, w, 6):
+            d.point((x, y - 1), fill=IDX['iron'])
+    d.line([(0, ridge), (w - 1, ridge)], fill=IDX['stone'])
+    d.line([(0, roof_h), (w - 1, roof_h)], fill=IDX['white'])                     # fascia
+    cx = rng.choice((6, w - 12))
+    d.rectangle([cx, 1, cx + 5, ridge - 1], fill=IDX['red'])
+    d.rectangle([cx, 1, cx + 5, 2], fill=IDX['coral'])
+    d.rectangle([cx + 1, 3, cx + 4, 3], fill=IDX['maroon'])
+    if not door_south:                                                            # porch roof over a back door
+        d.rectangle([door_x - 6, 0, door_x + 6, 3], fill=IDX['stone'])
+        d.line([(door_x - 6, 3), (door_x + 6, 3)], fill=IDX['white'])
+    return s.outline('ink')
+
+
+def lab_sprite(w, h, door_x):
+    s = Sprite(w, h)
+    d = s.d
+    roof_h = int(h * 0.55)
+    # flat roof with solar panels and two vents
+    d.rectangle([0, 0, w - 1, roof_h], fill=IDX['silver'])
+    d.rectangle([0, roof_h - 2, w - 1, roof_h], fill=IDX['stone'])
+    px0, py0 = 8, 5
+    for j in range(3):
+        for i in range(8):
+            x, y = px0 + i * 9, py0 + j * 9
+            d.rectangle([x, y, x + 7, y + 7], fill=IDX['cobalt'])
+            d.line([(x, y), (x + 7, y)], fill=IDX['sky'])
+            d.line([(x, y), (x, y + 7)], fill=IDX['sky'])
+            d.point((x + 6, y + 6), fill=IDX['ink'])
+    for vx in (w - 38, w - 22):
+        d.rectangle([vx, 8, vx + 11, 18], fill=IDX['stone'])
+        d.rectangle([vx, 8, vx + 11, 9], fill=IDX['white'])
+        for k in range(11, 18, 2):
+            d.line([(vx + 2, k), (vx + 9, k)], fill=IDX['iron'])
+    # front: a cobalt block with a white stripe on the left, glass curtain wall, the door
+    d.rectangle([0, roof_h + 1, w - 1, h - 1], fill=IDX['white'])
+    d.rectangle([0, roof_h + 1, 26, h - 1], fill=IDX['cobalt'])
+    d.rectangle([0, roof_h + 1, 26, roof_h + 2], fill=IDX['sky'])
+    d.rectangle([16, roof_h + 1, 19, h - 1], fill=IDX['white'])
+    d.rectangle([30, roof_h + 5, w - 6, h - 6], fill=IDX['sky'])
+    for x in range(30, w - 5, 10):
+        d.line([(x, roof_h + 5), (x, h - 6)], fill=IDX['silver'])
+    d.line([(30, roof_h + 5), (w - 6, roof_h + 5)], fill=IDX['silver'])
+    for x in range(33, w - 8, 10):
+        d.line([(x, roof_h + 7), (x + 3, roof_h + 7)], fill=IDX['mint'])
+    d.rectangle([door_x - 7, h - 16, door_x + 7, h - 1], fill=IDX['iron'])
+    d.rectangle([door_x - 6, h - 15, door_x + 6, h - 1], fill=IDX['mint'])
+    d.line([(door_x, h - 15), (door_x, h - 1)], fill=IDX['iron'])
+    d.rectangle([door_x - 8, h - 21, door_x + 8, h - 17], fill=IDX['cobalt'])
+    draw_text(d, door_x - 5, h - 22, 'LAB', 'white')
+    d.rectangle([0, h - 2, w - 1, h - 1], fill=IDX['stone'])
+    return s.outline('ink')
+
+
+def sign_sprite(text, wood=True):
+    tw = text_width(text)
+    w, h = tw + 6, 9
+    s = Sprite(w, h + 4)
+    face, dark = ('tan', 'wood') if wood else ('slate', 'ink')
+    s.d.rectangle([w // 2 - 1, h - 1, w // 2, h + 3], fill=IDX['wood' if wood else 'iron'])
+    s.d.rectangle([0, 0, w - 1, h - 1], fill=IDX[face])
+    s.d.line([(0, h - 1), (w - 1, h - 1)], fill=IDX[dark])
+    draw_text(s.d, 3, 2, text, 'cream' if wood else 'white')
+    return s.outline('soot' if wood else 'ink')
+
+
+def crate(n):
+    s = Sprite(n, n)
+    s.d.rectangle([0, 0, n - 1, n - 1], fill=IDX['wood'])
+    s.d.rectangle([0, 0, n - 1, 1], fill=IDX['tan'])
+    s.d.line([(1, n - 2), (n - 2, 2)], fill=IDX['earth'])
+    s.d.rectangle([n - 2, 2, n - 1, n - 1], fill=IDX['earth'])
+    return s.outline('soot')
+
+
+def lamp():
+    s = Sprite(5, 12)
+    s.d.rectangle([2, 4, 2, 11], fill=IDX['iron'])
+    s.d.rectangle([0, 0, 4, 3], fill=IDX['cream'])
+    s.d.rectangle([0, 3, 4, 3], fill=IDX['ochre'])
+    return s.outline('ink')
+
+
+# ---------------------------------------------------------------- trees (roof layer)
+TREE_SETS = {
+    'green': ('lime', 'grass', 'moss', 'pine'),
+    'gold': ('sun', 'amber', 'ochre', 'soot'),
+    'red': ('coral', 'red', 'maroon', 'soot'),
+}
+
+
+def broadleaf(r, colours, rng):
+    """A canopy of 5-8 random leaf clumps over a core disc. Each clump gets a shade crescent on its lower right and,
+    on the side facing the light (upper left), a lit crescent; clumps lower down overlap those above."""
+    light, base, shade, line = colours
+    size = int(r * 2.6) + 4
+    c = size / 2
+    ys, xs = np.mgrid[0:size, 0:size]
+    lumps = [(c, c, r * 0.62)]        # a core under the clumps, so the canopy has no bitten-out notches
+    for _ in range(rng.randint(5, 8)):
+        a = rng.uniform(0, 6.283)
+        dist = rng.uniform(0, r * 0.5)
+        lumps.append((c + math.cos(a) * dist, c + math.sin(a) * dist * 0.85, rng.uniform(r * 0.45, r * 0.7)))
+    lumps.sort(key=lambda l: l[1] + l[0] * 0.3)
+    a = np.full((size, size), CLEAR, np.uint8)
+    m = np.zeros((size, size), bool)
+    for (cx, cy, rr) in lumps:
+        disc = (xs - cx) ** 2 + (ys - cy) ** 2 <= rr * rr
+        inner = (xs - cx + 2) ** 2 + (ys - cy + 2) ** 2 <= rr * rr          # the disc moved up-left
+        lit = (xs - cx - 3) ** 2 + (ys - cy - 3) ** 2 <= rr * rr            # the disc moved down-right
+        before = m.copy()
+        a[disc] = IDX[base]
+        a[disc & ~inner] = IDX[shade]
+        a[disc & ~lit & ((xs - cx) + (ys - cy) < -rr * 0.3)] = IDX[light]
+        a[outline_mask(disc) & before & ((xs - cx) + (ys - cy) < 0)] = IDX[shade]   # where this clump overlaps
+        m |= disc
+    a[outline_mask(m)] = IDX[line]
+    return a, m
+
+
+def pine_tree(r, rng):
+    """Top-down pine: jagged star tiers, grass outside and lime above, with a moss core where the tiers stack.
+    The outer tier is never moss: on grass ground that reads as a hole in the canopy."""
+    size = int(r * 2.4) + 4
+    c = size / 2
+    im = Image.new('L', (size, size), CLEAR)
+    d = ImageDraw.Draw(im)
+    turn = rng.uniform(0, math.pi)
+    pts_n = rng.choice((7, 8, 9))
+    for rad, colour in ((r, 'grass'), (r * 0.72, 'lime'), (r * 0.3, 'moss')):
+        pts = []
+        for i in range(pts_n * 2):
+            rr = rad * (1 if i % 2 == 0 else rng.uniform(0.55, 0.68))
+            ang = turn + i * math.pi / pts_n
+            pts.append((c + math.cos(ang) * rr, c + math.sin(ang) * rr))
+        d.polygon(pts, fill=IDX[colour])
+        turn += 0.3
+    a = np.array(im)
+    m = a != CLEAR
+    a[outline_mask(m)] = IDX['pine']
+    return a, m
+
+
+def tree_kind(x, y, rng, autumn):
+    if rng.random() < 0.2:
+        return 'pine'
+    return autumn(x, y, rng)
 
 
 # ---------------------------------------------------------------- painting
 def paint(base_sb3):
     rng = random.Random(19)
-    w, h = U(W), U(H)
-    n = noise(w // 6, h // 6, 24, 3) * 0.6 + noise(w // 6, h // 6, 6, 5) * 0.4
-    shade = np.asarray(Image.fromarray((n * 255).astype(np.uint8)).resize((w, h), Image.BICUBIC)).astype(np.float32) / 255
-    fa = np.empty((h, w, 3), np.uint8)
-    for r0 in range(0, h, 600):
-        m = (0.95 + 0.09 * shade[r0:r0 + 600])[..., None]
-        fa[r0:r0 + 600] = np.clip(np.array(GRASS, np.float32) * m, 0, 255).astype(np.uint8)
-    floor = Image.fromarray(fa)
-    del fa, shade, n
-    d = ImageDraw.Draw(floor)
-    for _ in range(26000):
-        x, y = rng.uniform(0, W), rng.uniform(0, H)
-        if near_town(x, y, 0):
-            continue
-        d.line([U(x), U(y), U(x + rng.uniform(-2, 2)), U(y - rng.uniform(3, 7))], fill=TUFT if rng.random() < 0.6 else TUFT_LIGHT, width=U(1))
-
-    def thick(pts, wdt, col):
-        d.line([(U(x), U(y)) for x, y in pts], fill=col, width=U(wdt), joint='curve')
-        rr = wdt / 2
-        for x, y in pts[::3]:
-            d.ellipse([U(x - rr), U(y - rr), U(x + rr), U(y + rr)], fill=col)
-
-    for wdt, col in SIDE_ROAD:
-        thick(SIDE, wdt, col)
-    for wdt, col in ROAD:
-        thick(DP, wdt, col)
-    for _ in range(2600):
-        px, py = rng.choice(DP)
-        px += rng.uniform(-22, 22)
-        py += rng.uniform(-22, 22)
-        r = rng.uniform(1, 2.6)
-        d.ellipse([U(px - r), U(py - r * .7), U(px + r), U(py + r * .7)], fill=rng.choice([(184, 150, 105), (220, 188, 139)]))
-
-    # tall grass meadows
-    gm = Image.new('L', (w, h), 0)
-    gd = ImageDraw.Draw(gm)
-    for (cx, cy, r) in CIRC:
-        gd.polygon([(U(cx + r * (0.92 + 0.12 * rng.random()) * math.cos(k / 36 * 6.283)),
-                     U(cy + r * (0.92 + 0.12 * rng.random()) * 0.86 * math.sin(k / 36 * 6.283))) for k in range(36)], fill=255)
-    floor.paste((38, 96, 46), (0, 0), gm.filter(ImageFilter.MaxFilter(9)))
-    floor.paste((58, 128, 60), (0, 0), gm)
-    gma = np.asarray(gm)
-    for (cx, cy, r) in CIRC:
-        for _ in range(int(r * r / 9)):
-            a = rng.uniform(0, 6.283)
-            rr = r * math.sqrt(rng.random()) * 0.95
-            x, y = cx + rr * math.cos(a), cy + rr * 0.86 * math.sin(a)
-            if gma[min(h - 1, U(y)), min(w - 1, U(x))] == 0:
-                continue
-            for k in (-3, 0, 3):
-                d.polygon([(U(x + k - 2), U(y)), (U(x + k + rng.uniform(-2, 2)), U(y - rng.uniform(9, 14))), (U(x + k + 2), U(y))],
-                          fill=rng.choice([(74, 156, 68), (92, 176, 78), (60, 136, 60)]))
-    del gma, gm
-
-    # flower patches and the briar clump
-    for _ in range(80):
-        cx, cy = rng.uniform(80, MX0 - 40), rng.uniform(80, H - 80)
-        if dist_path(cx, cy) < 70 or in_grass(cx, cy, 24):
-            continue
-        for _ in range(24):
-            x, y = cx + rng.gauss(0, 14), cy + rng.gauss(0, 9)
-            r = rng.uniform(1.6, 2.6)
-            d.ellipse([U(x - r), U(y - r), U(x + r), U(y + r)], fill=rng.choice([(255, 236, 120), (255, 150, 170), (255, 255, 255), (250, 120, 70)]))
-    for _ in range(34):
-        bx, by = BRIAR[0] + rng.uniform(-58, 58), BRIAR[1] + rng.uniform(-16, 16)
-        d.ellipse([U(bx - 15), U(by - 11), U(bx + 15), U(by + 11)], fill=(92, 60, 70), outline=(50, 30, 40), width=U(1.4))
-        for _ in range(5):
-            a = rng.uniform(0, 6.28)
-            d.line([U(bx), U(by), U(bx + 17 * math.cos(a)), U(by + 12 * math.sin(a))], fill=(140, 96, 100), width=U(1.2))
-
-    # gate and signs
-    gx = GUARD[0]
-    d.rectangle([U(gx - 70), U(0), U(gx + 70), U(18)], fill=(206, 206, 216), outline=(90, 96, 110), width=U(2))
-    for px in (gx - 70, gx + 60):
-        d.rectangle([U(px), U(0), U(px + 10), U(46)], fill=(170, 172, 184), outline=(80, 86, 100), width=U(1.6))
-    for k in range(8):
-        d.line([U(gx - 60 + k * 17), U(10), U(gx - 60 + k * 17), U(44)], fill=(90, 96, 112), width=U(2))
-    d.line([U(gx - 62), U(26), U(gx + 62), U(26)], fill=(90, 96, 112), width=U(3))
-    font = ImageFont.truetype(POPB, U(9))
-    for (x, y, text, wdt) in SIGNS:
-        d.rectangle([U(x - 2), U(y), U(x + 2), U(y + 18)], fill=(110, 76, 48))
-        d.rounded_rectangle([U(x - wdt / 2), U(y - 18), U(x + wdt / 2), U(y)], radius=U(3), fill=(176, 130, 82), outline=(90, 60, 38), width=U(1.6))
-        d.text((U(x), U(y - 9)), text, font=font, fill=(60, 36, 20), anchor='mm')
-
-    # trees: soft shadows on the floor, canopies on the roof
+    nrng = np.random.RandomState(4)
     z = zipfile.ZipFile(base_sb3)
     project = json.loads(z.read('project.json'))
     t = {x['name']: x for x in project['targets']}
+    town_rgb = np.asarray(Image.open(io.BytesIO(z.read(t['TownHD']['costumes'][0]['md5ext']))).convert('RGB')
+                          .resize((1600, 1000), Image.NEAREST))
+    town_roof = np.asarray(Image.open(io.BytesIO(z.read(t['TownRoofHD']['costumes'][0]['md5ext']))).convert('RGBA')
+                           .resize((1600, 1000), Image.NEAREST))
     old_collision = next(c for c in t['Map']['costumes'] if c['name'] == 'mitis')
     town_coll = Image.open(io.BytesIO(z.read(old_collision['md5ext']))).getchannel('A').crop((MX0, MY0, MX1, MY1))
-    visible = sight_mask(Image.eval(town_coll, lambda v: 255 - v))
-    trees = sorted(place_trees(rng, visible), key=lambda t: t[1])
-    shadows = Image.new('L', (w, h), 0)
-    sd = ImageDraw.Draw(shadows)
-    roof = Image.new('RGBA', (w, h), (0, 0, 0, 0))
-    groves = Groves()
-    for (x, y, r) in trees:
-        sd.ellipse([U(x - r * 0.95 + 5), U(y - r * 0.55 + 7), U(x + r * 0.95 + 5), U(y + r * 0.75 + 7)], fill=88)
-        kind, color = groves.kind(x, y, rng)
-        patch = pine(r, rng) if kind == 'pine' else round_tree(r, color, rng)
-        roof.alpha_composite(patch, (U(x) - patch.width // 2, U(y) - patch.height // 2))
-    floor.paste(SHADOW, (0, 0), shadows.filter(ImageFilter.GaussianBlur(U(6))))
-    del shadows
+    coll_t = np.asarray(town_coll) > 127
 
-    # ---------------------------------------------------------------- collision
+    # ------------------------------------------------ material map on the art grid
+    lab = np.full((AH, AW), GRASS, np.uint8)
+    lim = Image.fromarray(lab)
+    ld = ImageDraw.Draw(lim)
+
+    def thick(pts, wdt, value):
+        q = [(x / G, y / G) for x, y in pts]
+        ld.line(q, fill=value, width=int(wdt / G), joint='curve')
+        rr = wdt / G / 2
+        for x, y in q[::3]:
+            ld.ellipse([x - rr, y - rr, x + rr, y + rr], fill=value)
+
+    for (cx, cy, r) in CIRC:
+        ld.polygon([((cx + r * (0.92 + 0.12 * rng.random()) * math.cos(k / 36 * 6.283)) / G,
+                     (cy + r * (0.92 + 0.12 * rng.random()) * 0.86 * math.sin(k / 36 * 6.283)) / G) for k in range(36)], fill=MEADOW)
+    thick(SIDE, 56, DIRT)
+    thick(DP, 76, DIRT)
+    lab = np.array(lim)
+
+    # the town: sample its material map at every art pixel's centre; below the town the river and cliffs carry on
+    tl = town_materials(town_rgb)
+    tl = ndimage.median_filter(tl, size=3)
+    ay0, ay1, ax0 = MY0 // G, AH, MX0 // G
+    yy = np.clip(((np.arange(ay0, ay1) * G + 1) - MY0), 0, 999)
+    xx = np.clip(((np.arange(ax0, AW) * G + 1) - MX0), 0, 1599)
+    lab[ay0:ay1, ax0:] = tl[yy][:, xx]
+    # west of the bridge the town's dirt road is Route 1's road: draw it with the route's band so there is no step
+    bx0, by0, bx1, by1 = bridge_box(town_rgb)
+    west = lab[:, ax0:(MX0 + bx0) // G + 1]
+    west[west == DIRT] = GRASS
+    lim = Image.fromarray(lab)
+    ld = ImageDraw.Draw(lim)
+    rows = np.where(lab[(1700 - 60) // G:(1700 + 60) // G, (MX0 - 300) // G] == DIRT)[0] + (1700 - 60) // G   # the route band's rows
+    ld.rectangle([(MX0 - 300) // G, rows.min(), (MX0 + bx0) // G + 1, rows.max()], fill=DIRT)
+    lab = np.array(lim)
+    # above the town the cliff and the waterfall's stream rise a ragged few pixels into Route 1's grass
+    top = tl[0][xx]
+    lift = (4 + 5 * np.abs(np.sin(np.arange(len(xx)) / 7.0)) + nrng.randint(0, 3, len(xx))).astype(int)
+    for i, (m, k) in enumerate(zip(top, lift)):
+        if m in (CLIFF, FALL, WATER):
+            col = ax0 + i
+            fill = WATER if m != CLIFF else CLIFF
+            lab[max(0, ay0 - (k if m == CLIFF else 22)):ay0, col] = fill
+
+    # ------------------------------------------------ ground
+    F = render_ground(lab, nrng)
+    floor = F
+
+    # bridge (from the original picture's plank block)
+    bs = bridge_sprite((bx1 - bx0) // G + 1, (by1 - by0) // G + 1)
+    stamp(floor, bs, (MX0 + bx0) // G, (MY0 + by0) // G)
+
+    # flower patches on Route 1 and the briar clump
+    for _ in range(80):
+        cx, cy = rng.uniform(80, MX0 - 40), rng.uniform(80, H - 80)
+        ax, ay = int(cx / G), int(cy / G)
+        if lab[ay, ax] != GRASS or dist_path(cx, cy) < 70:
+            continue
+        colour = rng.choice(('sun', 'coral', 'white', 'orchid'))
+        for _ in range(9):
+            x, y = int(ax + rng.gauss(0, 6)), int(ay + rng.gauss(0, 4))
+            if 0 <= x < AW and 0 <= y < AH and lab[y, x] == GRASS:
+                floor[y, x] = IDX[colour]
+                if y + 1 < AH:
+                    floor[y + 1, x] = IDX['moss']
+    briar = Sprite(76, 30)
+    for _ in range(26):
+        x, y = rng.uniform(8, 66), rng.uniform(6, 22)
+        briar.d.ellipse([x - 7, y - 5, x + 7, y + 5], fill=IDX['plum'])
+        briar.d.ellipse([x - 5, y - 4, x + 3, y + 1], fill=IDX['orchid'])
+    a = briar.a()
+    bm = a != CLEAR
+    a[bm & (nrng.rand(*a.shape) < 0.12)] = IDX['maroon']                         # thorns
+    a[outline_mask(bm)] = IDX['night']
+    stamp(floor, a, BRIAR[0] // G - 38, BRIAR[1] // G - 15)
+
+    # the north gate to Cheshma Town
+    gx = GUARD[0] // G
+    gate = Sprite(74, 25)
+    gate.d.rectangle([0, 0, 73, 8], fill=IDX['silver'])
+    gate.d.rectangle([0, 0, 73, 1], fill=IDX['white'])
+    for k in range(5, 70, 8):
+        gate.d.line([(k, 9), (k, 21)], fill=IDX['iron'])
+    gate.d.line([(4, 13), (69, 13)], fill=IDX['iron'])
+    for px in (0, 66):
+        gate.d.rectangle([px, 0, px + 7, 24], fill=IDX['stone'])
+        gate.d.rectangle([px, 0, px + 7, 1], fill=IDX['silver'])
+    stamp(floor, gate.outline('ink').a(), gx - 37, 0)
+    for (x, y, text, _) in SIGNS:
+        s = sign_sprite(text)
+        stamp(floor, s.a(), x // G - s.im.width // 2, (y - 18) // G)
+
+    # ------------------------------------------------ the town's buildings and props, on its collision shapes
+    comps, n = ndimage.label(coll_t)
+    boxes = ndimage.find_objects(comps)
+    pieces = []
+    for i, sl in enumerate(boxes):
+        x0, y0, x1, y1 = sl[1].start, sl[0].start, sl[1].stop, sl[0].stop
+        pieces.append((x0, y0, x1, y1, i + 1))
+
+    def art(tx, ty):
+        return (MX0 + tx) // G, (MY0 + ty) // G
+
+    houses = sorted([p for p in pieces if 120 < p[2] - p[0] < 160 and 90 < p[3] - p[1] < 110], key=lambda p: (p[1] > 500, p[0]))
+    fences = [p for p in pieces if 170 < p[2] - p[0] < 200 and 150 < p[3] - p[1] < 170]
+    # fences: wood rails on the exact collision pixels, posts every 6 px
+    fence_mask = np.zeros_like(coll_t)
+    for (x0, y0, x1, y1, i) in fences:
+        fence_mask[y0:y1, x0:x1] |= comps[y0:y1, x0:x1] == i
+    fy, fx = np.where(fence_mask)
+    fa = np.zeros((AH, AW), bool)
+    fa[(MY0 + fy) // G, (MX0 + fx) // G] = True
+    # draw a 2 px rail down the middle of each collision line, posts every 6 px, a shadow below
+    ys_a, xs_a = np.mgrid[0:AH, 0:AW]
+    core = ndimage.binary_erosion(fa, structure=np.ones((3, 3)))
+    rail = core | (fa & ~ndimage.binary_dilation(~fa, structure=np.ones((3, 3))))
+    rail = rail if rail.any() else fa
+    shadow = np.roll(rail, 1, 0) & ~rail
+    floor[shadow] = SHADOW_LUT[floor[shadow]]
+    floor[rail] = IDX['tan']
+    floor[rail & ~np.roll(rail, 1, 0)] = IDX['tan']
+    floor[rail & np.roll(rail, 1, 0) & np.roll(rail, -1, 0) & np.roll(rail, 1, 1) & np.roll(rail, -1, 1)] = IDX['wood']
+    horiz = rail & (np.roll(rail, 1, 1) | np.roll(rail, -1, 1)) & ~(np.roll(rail, 2, 0) & np.roll(rail, -2, 0))
+    posts = (horiz & (xs_a % 6 == 0)) | (rail & ~horiz & (ys_a % 6 == 0))
+    yy_, xx_ = np.where(posts)
+    for y, x in zip(yy_, xx_):
+        floor[y - 1:y + 2, x:x + 2] = IDX['wood']
+        floor[y - 1, x:x + 2] = IDX['tan']
+
+    # houses: the door faces the gate in the fence (the paved path), walls keep the original's colour per house
+    path_t = tl == PATH
+    for k, (x0, y0, x1, y1, i) in enumerate(houses):
+        south = y0 < 500
+        band = path_t[y1:y1 + 30, x0:x1] if south else path_t[max(0, y0 - 30):y0, x0:x1]
+        cols = np.where(band.any(0))[0]
+        door_tx = x0 + (int(cols.mean()) if len(cols) else (x1 - x0) // 2)
+        ax, ay = art(x0, y0)
+        w, h = (x1 - x0) // G, (y1 - y0) // G
+        hs = house_sprite(w, h, WALLS[k % len(WALLS)], (door_tx - x0) // G, south, rng)
+        sh = Image.new('L', (w + 3, h + 3), 0)
+        ImageDraw.Draw(sh).rectangle([3, 3, w + 2, h + 2], fill=255)
+        shade_under(floor, sh, ax, ay)
+        stamp(floor, hs, ax, ay)
+        # flower bed and two shrubs along the front, a mailbox by the gate
+        fy0 = ay + h + 1 if south else ay - 4
+        for x in range(ax + 2, ax + w - 2):
+            if abs(x - (ax + (door_tx - x0) // G)) > 4 and lab[fy0 + 1, x] == GRASS:
+                floor[fy0 + 1, x] = IDX[rng.choice(('coral', 'sun', 'white', 'orchid', 'moss', 'lime', 'moss'))]
+        mb = Sprite(4, 7)
+        mb.d.rectangle([1, 3, 2, 6], fill=IDX['wood'])
+        mb.d.rectangle([0, 0, 3, 3], fill=IDX[('red', 'cobalt', 'sun', 'plum', 'coral', 'orchid')[k]])
+        stamp(floor, mb.outline('ink').a(), ax + (door_tx - x0) // G + 7, fy0 + (6 if south else -6))
+
+    # the lab, its dish, the sign; the satellite dish is the round piece east of the lab
+    lab_p = max(pieces[1:], key=lambda p: (p[2] - p[0]) * (p[3] - p[1]) if p[2] - p[0] < 400 else 0)
+    x0, y0, x1, y1, _ = lab_p
+    ax, ay = art(x0, y0)
+    w, h = (x1 - x0) // G, (y1 - y0) // G
+    sh = Image.new('L', (w + 4, h + 4), 0)
+    ImageDraw.Draw(sh).rectangle([4, 4, w + 3, h + 3], fill=255)
+    shade_under(floor, sh, ax, ay)
+    stamp(floor, lab_sprite(w, h, 21), ax, ay)
+    for (x0, y0, x1, y1, i) in pieces:
+        bw, bh = x1 - x0, y1 - y0
+        ax, ay = art(x0, y0)
+        if 45 < bw < 60 and 45 < bh < 60:                                            # satellite dish
+            r = bw // G // 2
+            s = Sprite(2 * r + 1, 2 * r + 1)
+            s.d.ellipse([0, 0, 2 * r, 2 * r], fill=IDX['silver'])
+            s.d.ellipse([3, 3, 2 * r - 3, 2 * r - 3], fill=IDX['white'])
+            s.d.line([(r, r), (r + r - 4, r - r + 4)], fill=IDX['stone'])
+            s.d.rectangle([r - 1, r - 1, r + 1, r + 1], fill=IDX['iron'])
+            stamp(floor, s.outline('ink').a(), ax, ay)
+        elif 150 < bw < 165 and 28 < bh < 34:                                        # lab sign
+            s = Sprite(bw // G, bh // G)
+            s.d.rectangle([0, 0, bw // G - 1, bh // G - 1], fill=IDX['slate'])
+            s.d.rectangle([0, bh // G - 3, bw // G - 1, bh // G - 1], fill=IDX['cobalt'])
+            s.d.polygon([(3, 2), (10, 2), (10, 7), (6, 11), (3, 7)], fill=IDX['sun'])
+            s.d.rectangle([7, 2, 10, 5], fill=IDX['cobalt'])
+            s.d.rectangle([3, 6, 6, 8], fill=IDX['cobalt'])
+            draw_text(s.d, 14, 3, 'AETHERMON LAB', 'white')
+            stamp(floor, s.outline('ink').a(), ax, ay)
+        elif 35 < bw < 45 and 20 < bh < 26:                                          # ROUTE 1 sign
+            s = sign_sprite('ROUTE 1')
+            stamp(floor, s.a(), ax + bw // G // 2 - s.im.width // 2, ay - 2)
+        elif 40 < bw < 50 and 30 < bh < 36:                                          # picnic table by the river
+            s = Sprite(bw // G, bh // G)
+            s.d.rectangle([0, 3, bw // G - 1, bh // G - 4], fill=IDX['tan'])
+            for y in range(4, bh // G - 4, 3):
+                s.d.line([(1, y), (bw // G - 2, y)], fill=IDX['wood'])
+            s.d.rectangle([2, 0, bw // G - 3, 1], fill=IDX['wood'])
+            s.d.rectangle([2, bh // G - 2, bw // G - 3, bh // G - 1], fill=IDX['wood'])
+            stamp(floor, s.outline('soot').a(), ax, ay)
+        elif 50 < bw < 65 and 38 < bh < 48 and y0 > 800:                             # tent
+            tw_, th_ = bw // G, bh // G
+            s = Sprite(tw_, th_)
+            s.d.polygon([(tw_ // 2, 0), (tw_ - 1, th_ - 1), (0, th_ - 1)], fill=IDX['cream'])
+            s.d.polygon([(tw_ // 2, 0), (tw_ - 1, th_ - 1), (tw_ // 2, th_ - 1)], fill=IDX['honey'])
+            s.d.polygon([(tw_ // 2, 4), (tw_ // 2 + 4, th_ - 1), (tw_ // 2 - 4, th_ - 1)], fill=IDX['earth'])
+            stamp(floor, s.outline('soot').a(), ax, ay)
+        elif 60 < bw < 75 and 38 < bh < 48 and y0 > 800:                             # dig pit with a ladder
+            s = Sprite(bw // G, bh // G)
+            s.d.rectangle([0, 0, bw // G - 1, bh // G - 1], fill=IDX['earth'])
+            s.d.rectangle([2, 3, bw // G - 3, bh // G - 3], fill=IDX['soot'])
+            for x in (12, 18):
+                s.d.line([(x, 0), (x, bh // G - 4)], fill=IDX['tan'])
+            for y in range(2, bh // G - 4, 3):
+                s.d.line([(12, y), (18, y)], fill=IDX['tan'])
+            stamp(floor, s.outline('soot').a(), ax, ay)
+        elif 20 < bw < 30 and 18 < bh < 30 and y0 > 800:                             # crates
+            stamp(floor, crate(min(bw, bh) // G).a(), ax, ay)
+        elif 15 < bw < 22 and 15 < bh < 22 and y0 > 800:                             # barrel
+            s = Sprite(bw // G, bh // G)
+            s.d.ellipse([0, 0, bw // G - 1, bh // G - 1], fill=IDX['wood'])
+            s.d.ellipse([2, 2, bw // G - 3, bh // G - 3], fill=IDX['tan'])
+            s.d.ellipse([4, 4, bw // G - 5, bh // G - 5], fill=IDX['wood'])
+            stamp(floor, s.outline('soot').a(), ax, ay)
+        elif 40 < bw < 50 and bh < 14 and y0 > 800:                                  # short fence by the pit
+            s = Sprite(bw // G, bh // G)
+            s.d.rectangle([0, 1, bw // G - 1, 2], fill=IDX['tan'])
+            for x in range(0, bw // G, 5):
+                s.d.rectangle([x, 0, x + 1, bh // G - 1], fill=IDX['wood'])
+            stamp(floor, s.outline('soot').a(), ax, ay)
+    # dig site lamps and the cave mouth (positions from the original town picture)
+    for (tx, ty) in ((780, 852), (967, 857), (811, 927), (910, 927)):
+        ax, ay = art(tx, ty)
+        stamp(floor, lamp().a(), ax - 3, ay - 10)
+    ax, ay = art(826, 915)
+    cave = Sprite(36, 28)
+    cave.d.rounded_rectangle([0, 0, 35, 27], radius=12, fill=IDX['stone'])
+    cave.d.rounded_rectangle([3, 3, 32, 27], radius=10, fill=IDX['iron'])
+    cave.d.rounded_rectangle([6, 6, 29, 27], radius=8, fill=IDX['ink'])
+    cave.d.rounded_rectangle([9, 11, 26, 27], radius=5, fill=IDX['cobalt'])
+    cave.d.rounded_rectangle([11, 13, 24, 27], radius=4, fill=IDX['sky'])
+    cave.d.line([(13, 15), (18, 15)], fill=IDX['mint'])
+    stamp(floor, cave.outline('ink').a(), ax, ay)
+    s = sign_sprite('MITIS DIG SITE', wood=False)
+    ax, ay = art(724, 940)
+    stamp(floor, s.a(), ax, ay)
+
+    # ------------------------------------------------ trees: Route 1 (fixed positions) and the town's (its trunk dots)
+    visible = sight_mask(Image.eval(town_coll, lambda v: 255 - v))
+    route_trees = [tuple(v) for v in json.load(open(os.path.join(HERE, 'route1_trees.json')))]
+    groves = np.random.RandomState(8).rand(H // 340 + 3, W // 340 + 3)
+    grove_hue = np.random.RandomState(9).randint(0, 2, groves.shape)
+
+    def autumn(x, y, r_):
+        gx, gy = int(max(0, x) / 340), int(max(0, y) / 340)
+        toward_town = min(1.0, max(0.0, (x - 600) / (MX0 - 600)))
+        if groves[gy, gx] > 0.55 + 0.35 * toward_town and r_.random() < 0.8:
+            return ('gold', 'red')[grove_hue[gy, gx]]
+        return 'red' if r_.random() < 0.04 else 'gold' if r_.random() < 0.04 else 'green'
+
+    plan = [(x, y, r, tree_kind(x, y, rng, autumn)) for (x, y, r) in route_trees]
+    dots = [(x0, y0, x1, y1) for (x0, y0, x1, y1, i) in pieces if (x1 - x0) * (y1 - y0) < 200]
+    for (x0, y0, x1, y1) in dots:
+        tx, ty = (x0 + x1) / 2, (y0 + y1) / 2
+        rgb = town_roof[int(ty), int(tx), :3].astype(int)
+        size = {5: 15, 7: 20, 11: 25}.get(x1 - x0, 18)
+        if rgb[0] > rgb[1] + 40:
+            kind = 'red' if rgb[1] < 120 else 'gold'
+        else:
+            kind = 'pine' if rng.random() < 0.25 else 'green'
+        plan.append((MX0 + tx, MY0 + ty, size, kind))
+    plan = [p for p in plan if visible_at(visible, p[0], p[1])]
+    plan.sort(key=lambda p: p[1])
+
+    roof = np.full((AH, AW), CLEAR, np.uint8)
+    for (x, y, r, kind) in plan:
+        trng = random.Random(hash((round(x), round(y))) & 0xffffffff)
+        rr = r / G
+        a, m = pine_tree(rr, trng) if kind == 'pine' else broadleaf(rr, TREE_SETS[kind], trng)
+        hgt, wid = a.shape
+        ax, ay = int(x / G - wid / 2), int(y / G - hgt / 2)
+        sh = Image.fromarray((m * 255).astype(np.uint8))
+        shade_under(floor, sh, ax + 2, ay + 3)
+        stamp(roof, a, ax, ay)
+
+    # ------------------------------------------------ collision (unchanged)
     free = route_free()
     coll = Image.eval(free, lambda v: 255 - v)
     cd = ImageDraw.Draw(coll)
@@ -415,106 +905,32 @@ def paint(base_sb3):
     for (x, y, _, _) in SIGNS:
         cd.rectangle([x - 16, y - 6, x + 16, y + 14], fill=255)
     trunks = 0
-    for (x, y, r) in trees:                                   # trees standing on open ground block their trunk
+    for (x, y, r) in route_trees:
         if 0 <= x < W and 0 <= y < H and free.getpixel((int(x), int(y))) > 0:
             cd.ellipse([x - 7, y - 5, x + 7, y + 7], fill=255)
             trunks += 1
-
-    # ---------------------------------------------------------------- reduce and paste the town
-    floor = floor.resize((W, H), Image.LANCZOS)
-    roof = roof.resize((W, H), Image.LANCZOS)
-    town_floor = Image.open(io.BytesIO(z.read(t['TownHD']['costumes'][0]['md5ext']))).convert('RGB').resize((1600, 1000), Image.LANCZOS)
-    town_roof = Image.open(io.BytesIO(z.read(t['TownRoofHD']['costumes'][0]['md5ext']))).convert('RGBA').resize((1600, 1000), Image.LANCZOS)
-    # cross-fade grass and road over the first BLEND units of the town's west edge (fences and signs stay
-    # crisp), and record the same weights so the sharp town overlay fades in at the same place
-    route_under = np.asarray(floor.crop((MX0, MY0, MX1, MY1))).astype(np.float32)
-    town_px = np.asarray(town_floor).astype(np.float32)
-    green = (town_px[..., 1] > town_px[..., 0] + 18) & (town_px[..., 1] > town_px[..., 2] + 18)
-    ramp = np.clip((np.arange(1600) + 0.5) / BLEND, 0, 1)
-    ramp = ramp * ramp * (3 - 2 * ramp)
-    road_rows = (np.abs(np.arange(1000) - (1700 - MY0)) <= 38)[:, None]
-    weight = np.where(green | road_rows, ramp[None, :], 1.0)
-    weight = np.asarray(Image.fromarray((weight * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
-    blended = route_under * (1 - weight[..., None]) + town_px * weight[..., None]
-    town_alpha = Image.fromarray((weight * 255).astype(np.uint8))
-    floor.paste(Image.fromarray(blended.astype(np.uint8)), (MX0, MY0))
-    roof.paste((0, 0, 0, 0), (MX0, MY0, MX1, MY1))
-    roof.alpha_composite(town_roof, (MX0, MY0))
     coll.paste(town_coll, (MX0, MY0))
     ImageDraw.Draw(coll).rectangle([MX0 - 20, 1660, MX0 + 40, 1740], fill=0)
-
-    cover = Image.new('L', (1600, 1000), 0)
-    plan = finish_cut_town_trees(town_roof, rng)
-    edge_shadows = Image.new('L', (W, H), 0)
-    esd = ImageDraw.Draw(edge_shadows)
-    for (x, y, r, colour) in plan:
-        if not (x < MX0 + 2 or y < MY0 + 2 or y > MY1 - 3):
-            continue
-        esd.ellipse([x - r * 0.95 + 5, y - r * 0.55 + 7, x + r * 0.95 + 5, y + r * 0.75 + 7], fill=88)
-    edge_shadows = edge_shadows.filter(ImageFilter.GaussianBlur(6))
-    outside = Image.new('L', (W, H), 255)
-    ImageDraw.Draw(outside).rectangle([MX0, MY0, MX1 - 1, MY1 - 1], fill=0)          # town floor already has its shadows
-    floor.paste(SHADOW, (0, 0), Image.fromarray(np.minimum(np.asarray(edge_shadows), np.asarray(outside))))
-    for (x, y, r, colour) in plan:
-        patch = round_tree(r, colour, rng)
-        small = patch.resize((int(patch.width / S), int(patch.height / S)), Image.LANCZOS)
-        at = (int(x - small.width / 2), int(y - small.height / 2))
-        roof.alpha_composite(small, at)
-        cover.paste(255, (at[0] - MX0, at[1] - MY0), small.getchannel('A').point(lambda v: 255 if v > 8 else 0))
-    return floor, roof, coll, cover, town_alpha, {'visible_share': round(float(visible.mean()), 3), 'trees': len(trees), 'trunk_blockers': trunks, 'town_edge_trees': len(plan)}
+    return floor, roof, coll, {'visible_share': round(float(visible.mean()), 3), 'trees': len(plan), 'trunk_blockers': trunks}
 
 
-def finish_cut_town_trees(town_roof, rng):
-    """The town picture cuts some of its own trees at its west, top and bottom edges. Find every run of
-    canopy touching those edges and plan a whole tree of the same colour centred on the edge over it."""
-    a = np.asarray(town_roof).astype(np.int32)
-    solid = a[..., 3] > 128
-    plan = []
-
-    def runs(mask):
-        out, start = [], None
-        for i, v in enumerate(list(mask) + [False]):
-            if v and start is None:
-                start = i
-            elif not v and start is not None:
-                if i - start >= 4:
-                    out.append((start, i))
-                start = None
-        return out
-
-    edges = [('west', solid[:, 0], lambda k: (0, k), lambda k: a[k, 0:3])]
-    edges += [('top', solid[0, :], lambda k: (k, 0), lambda k: a[0:3, k]),
-              ('bottom', solid[-1, :], lambda k: (k, a.shape[0] - 1), lambda k: a[-3:, k])]
-    for name, mask, at, sample in edges:
-        for (s0, s1) in runs(mask):
-            chord = s1 - s0
-            pieces = max(1, int(round(chord / 52)))
-            for p in range(pieces):
-                c0 = s0 + chord * p / pieces
-                c1 = s0 + chord * (p + 1) / pieces
-                mid = int((c0 + c1) / 2)
-                px = [sample(k) for k in range(int(c0), int(c1))]
-                px = np.concatenate([q.reshape(-1, 4) for q in px])
-                px = px[px[:, 3] > 200][:, :3]
-                bright = px[px.sum(1) > np.percentile(px.sum(1), 40)] if len(px) else px
-                colour = tuple(int(v) for v in np.median(bright, 0)) if len(bright) else GREENS[0]
-                lx, ly = at(mid)
-                plan.append((MX0 + lx, MY0 + ly, max(16.0, (c1 - c0) / 2 + 4), colour))
-    return plan
+def to_rgba(index_canvas):
+    """The art grid itself (1 px per art pixel); build.py ships it at bitmap resolution 1/G."""
+    return Image.fromarray(LUT[index_canvas])
 
 
 def main(base_sb3, out_dir):
     os.makedirs(out_dir, exist_ok=True)
-    floor, roof, coll, cover, town_alpha, stats = paint(base_sb3)
-    cover.save(os.path.join(out_dir, 'town_cover.png'))
-    town_alpha.save(os.path.join(out_dir, 'town_floor_alpha.png'))
-    floor.save(os.path.join(out_dir, 'world_floor.jpg'), quality=90, subsampling=0)
-    roof.save(os.path.join(out_dir, 'world_roof.png'), optimize=True)
+    floor, roof, coll, stats = paint(base_sb3)
+    fl = to_rgba(floor).convert('RGB')
+    rf = to_rgba(roof)
+    fl.save(os.path.join(out_dir, 'world_floor.png'), optimize=True)
+    rf.save(os.path.join(out_dir, 'world_roof.png'), optimize=True)
     white = Image.new('L', (W, H), 255)
     Image.merge('RGBA', (white, white, white, coll)).save(os.path.join(out_dir, 'world.png'), optimize=True)
-    preview = floor.convert('RGBA')
-    preview.alpha_composite(roof)
-    preview.convert('RGB').save(os.path.join(out_dir, '_preview_full.jpg'), quality=88)
+    preview = fl.convert('RGBA')
+    preview.alpha_composite(rf)
+    preview.convert('RGB').resize((W, H), Image.NEAREST).save(os.path.join(out_dir, '_preview_full.png'))
     print('world art:', stats)
 
 

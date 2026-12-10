@@ -68,6 +68,10 @@ vm.runtime.startHats('event_whenbroadcastreceived',{BROADCAST_OPTION:'dev jump'}
 | 6 / 7 | Mitis at the Route 1 edge (7 = Mom calls) |
 | 8 | Mitis town, free roam; `q` opens the Roriawatch |
 
+Overworld shots: after DevGo 8, move with the eval `(engine.teleport({X: x, Y: y}), 1)` and wait
+1.5 s. Going west of town onto Route 1 starts Mom's call; press space ~110 times (0.75 s apart)
+before shooting there. The night tint (20% dark) is part of the scene: judge contrast with it on.
+
 Read a variable: `vm.runtime.getTargetForStage().lookupVariableByNameAndType('BOn','').value`.
 
 ## Looking at screenshots

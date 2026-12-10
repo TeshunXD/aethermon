@@ -8,8 +8,9 @@ The playable file is `out/AETHERMON.sb3`, built from this repo by `./build.sh`.
 `base.sb3` is the last hand-made Scratch build (story, dialogue, UI, sounds). The build
 replaces its tile engine with the Aether Engine and regenerates the art:
 
-1. `tools/world_art.py`: paints Route 1 + Mitis Town as one 5280x2400 world (ground, trees
-   culled to what the camera can see, roofs, collision mask).
+1. `tools/world_art.py`: paints Route 1 + Mitis Town as one 5280x2400 world in pixel art on a
+   2640x1200 grid (ground, props, trees culled to what the camera can see, collision mask; tree
+   positions in `tools/route1_trees.json`). Rules: `docs/STYLE.md`, Overworld.
 2. `tools/geometry.py`: traces collision masks into polygons -> `levels.json`.
 3. `tools/menu_art.py`: paints the main menu costumes.
 4. `build.py`: engine scripts, world/menu/creature art, script patches, embeds

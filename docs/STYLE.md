@@ -46,8 +46,9 @@ with blur, two-dot eyes, blush, dithering.
 - Art is drawn on a small grid and scaled by a **whole number**, nearest-neighbour. Never resize
   pixel art by a fraction, at build time or at run time (no `set size` on pixel costumes, no
   rotation).
-- Backgrounds (menu, later the overworld) use **1 art px = 2 stage px**. Battle creatures keep
-  their sizes from `STYLE_FROM_REFS.md` (2.5 stage px front, 4 back).
+- The menu scene uses **1 art px = 2 stage px**. The overworld uses **1 art px = 2 world units**,
+  which the 140% camera shows as 2.8 stage px (the camera scale is the engine's, not the art's).
+  Battle creatures keep their sizes from `STYLE_FROM_REFS.md` (2.5 stage px front, 4 back).
 - Moving pixel sprites snap to the grid (even stage px for backgrounds' effects).
 
 ## Outlines
@@ -162,3 +163,49 @@ with blur, two-dot eyes, blush, dithering.
   the ghost effect only (15-65%). No size changes.
 - Motes: one art pixel (2 x 2 stage px) in mint, or a small plus in sky; size 100%, positions
   snapped to even stage px; they drift up and fade.
+
+## Overworld: Route 1 + Mitis Town (refs: `refs/style_town_1.png`, `refs/style_town_2.png`)
+
+### Format
+- `tools/world_art.py` paints the whole 5280 x 2400 world on a **2640 x 1200 art grid** (G = 2
+  world units per art px) as palette indices, then maps them to colours: every pixel is a palette
+  colour by construction. Two layers: `world_floor.png` (ground, props, tree shadows) and
+  `world_roof.png` (tree canopies, over the player).
+- The costumes are stored at the art grid (bitmap resolution 1). The player doubles them
+  nearest-neighbour and the engine stretches the layer to the level bounds (a whole factor of 2).
+  A full-size costume would be a 10560 px texture, over many GPUs' 8192 limit.
+- The collision mask (`world.png`) and the road line (y = -23) are never touched by the art: a
+  change to the art must leave `world.png` byte-identical in alpha.
+
+### Ground (terrain: no outlines, 2-3 ramp steps per material)
+| Material | Base | Texture | Edge |
+|---|---|---|---|
+| Grass | grass | moss V-tufts, 1 in 6 with a lime tip | — |
+| Tall grass (encounters) | moss | staggered blade rows: lime tip, grass stem | pine rim |
+| Dirt road | ochre | 2 px pebble clusters (honey, tan), tan ruts | tan rim, then a moss strip |
+| Asphalt | slate | iron specks, cream dashes on the centre line | stone kerb |
+| Paving, plaza | silver | stone grout every tile | — |
+| Water | sea | lagoon ripples, foam glints | abyss edge |
+| Waterfall | foam | mint and white stripes | — |
+| Cliff | earth | soot strata, wood patches | tan top rim, soot foot |
+- The Route 1 / Mitis seam (x = 3680) uses the route band's exact rows on both sides, so at 3x
+  there is no line or colour step.
+
+### Props (outlined, 1 art px, darkest colour of their ramp)
+- Houses are 3/4 view: roof 58% of the height (stone upper slope, iron lower slope with slate
+  shingle rows, white fascia, red chimney), wall in one of sea, cobalt, honey, plum, red, orchid
+  with white trim, red-awning windows and a wood door. Lab: cobalt block, glass wall, solar panels.
+- Fences: a 2 px wood rail with a post every 6 px. Signs: wood board, 3 x 5 pixel font in cream.
+- Every prop and canopy casts a **hard shadow** offset (+2, +3) art px, made by moving the ground
+  colour one step down its ramp. No soft or alpha shadows.
+
+### Trees
+- Only where the camera can see them (sight mask); each tree's shapes are seeded by its position,
+  so no two trees are identical.
+- Broadleaf: a core disc plus 5-8 leaf clumps; each clump has a lit crescent upper left and a
+  shade crescent lower right. Sets: green (lime, grass, moss / pine line), gold (sun, amber,
+  ochre / soot line), red (coral, red, maroon / soot line). Pines: star tiers grass, lime, with a
+  moss core, pine line.
+- **Contrast under the night tint**: the story's `NightTint` darkens the screen by 20%. A canopy's
+  outer colour must differ from the ground under it by at least one ramp step plus its outline
+  (a moss pine on grass read as a hole in the canopy).

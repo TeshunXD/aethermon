@@ -58,15 +58,14 @@ def add_world_sprites(p, old_map):
     roofs = [blank] + [c for c in old_map['costumes'] if c['name'].endswith('_roof')]
     order = [t['name'] for t in sorted(p.data['targets'][1:], key=lambda t: t['layerOrder'])]
     order.insert(0, 'World')                                   # level floor at the very back
-    order.insert(order.index('TownRoofHD'), 'WorldRoof')       # roofs/canopies just under the crisp town roofs
+    order.insert(order.index('TownRoofHD'), 'WorldRoof')       # roofs/canopies where the old town roofs were
     order.append('Engine')
+    # the old hand-painted town pictures: tools/world_art.py repaints the town into the world layers
+    p.data['targets'] = [t for t in p.data['targets'] if t['name'] not in ('TownHD', 'TownRoofHD')]
+    order = [n for n in order if n not in ('TownHD', 'TownRoofHD')]
     p.data['targets'] += [sprite('World', floors, 0), sprite('WorldRoof', roofs, 0), sprite('Engine', [blank], 0)]
     for t in p.data['targets'][1:]:
         t['layerOrder'] = order.index(t['name']) + 1
-    for name in ('TownHD', 'TownRoofHD'):                      # now drawn by the engine
-        t = p.target(name)
-        t['blocks'] = {}
-        t['visible'] = False
 
 
 def build_engine_scripts(p):
@@ -74,9 +73,7 @@ def build_engine_scripts(p):
     setup = [s.stmt('aether_clearBindings'),
              s.stmt('aether_setWorldScale', SCALE=WORLD_SCALE),
              s.stmt('aether_bindLayer', SUFFIX='_floor', SPRITE='World'),
-             s.stmt('aether_bindLayer', SUFFIX='_roof', SPRITE='WorldRoof'),
-             s.stmt('aether_bindOverlay', SPRITE='TownHD', LEVEL='mitis'),
-             s.stmt('aether_bindOverlay', SPRITE='TownRoofHD', LEVEL='mitis')]
+             s.stmt('aether_bindLayer', SUFFIX='_roof', SPRITE='WorldRoof')]
     setup += [s.stmt('aether_addObstacle', VIS=vis, X=x, Y=y, HW=hw, HH=hh, LEVELS=lv) for vis, x, y, hw, hh, lv in OBSTACLES]
     setup += [s.hide(), s.forever([s.stmt('aether_tick'), s.broadcast('movetick')])]
     s.hat_flag(setup)
@@ -213,26 +210,19 @@ def image_asset(p, image, name, fmt, resolution, centre):
 
 
 def install_world_art(p):
-    """Use the regenerated Route 1 + Mitis world (tools/world_art.py) and fade the town overlays into it."""
+    """Use the pixel-art Route 1 + Mitis world (tools/world_art.py) for the mitis level's floor and roof."""
     from PIL import Image
-    import numpy as np
     Image.MAX_IMAGE_PIXELS = None
     art = os.path.join(HERE, 'art_world')
-    for sprite_name, costume_name, path, fmt in (('World', 'mitis_floor', 'world_floor.jpg', 'jpg'), ('WorldRoof', 'mitis_roof', 'world_roof.png', 'png')):
+    for sprite_name, costume_name, path in (('World', 'mitis_floor', 'world_floor.png'), ('WorldRoof', 'mitis_roof', 'world_roof.png')):
         costumes = p.target(sprite_name)['costumes']
         i = next(k for k, c in enumerate(costumes) if c['name'] == costume_name)
         c = costumes[i]
-        costumes[i] = image_asset(p, Image.open(os.path.join(art, path)), costume_name, fmt, 1, (c['rotationCenterX'], c['rotationCenterY']))
-    fades = {'TownHD': (Image.open(os.path.join(art, 'town_floor_alpha.png')), False),
-             'TownRoofHD': (Image.open(os.path.join(art, 'town_cover.png')), True)}
-    for name, (mask, invert) in fades.items():
-        c = p.target(name)['costumes'][0]
-        img = Image.open(io.BytesIO(p.zip.read(c['md5ext']))).convert('RGBA')
-        m = np.asarray(mask.resize(img.size, Image.BILINEAR)).astype(np.float32) / 255
-        a = np.asarray(img).copy()
-        a[..., 3] = (a[..., 3] * ((1 - m) if invert else m)).astype(np.uint8)
-        p.target(name)['costumes'][0] = image_asset(p, Image.fromarray(a), c['name'], 'png', c['bitmapResolution'],
-                                                    (c['rotationCenterX'], c['rotationCenterY']))
+        # stored at the art grid (2 world units per pixel, 2640 x 1200); the player doubles resolution-1 bitmaps
+        # (nearest neighbour) and the engine stretches the layer to the level's bounds. A full-size costume would
+        # become a 10560 px texture, over many GPUs' limit.
+        costumes[i] = image_asset(p, Image.open(os.path.join(art, path)), costume_name, 'png', 1,
+                                  (c['rotationCenterX'] / 2, c['rotationCenterY'] / 2))
 
 
 MONS = ['cindrel', 'dripling', 'sproutle', 'zaprat', 'dusklet', 'glimmo', 'frostle',      # icon numbers 1-7 (starters)
