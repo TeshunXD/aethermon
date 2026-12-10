@@ -1,0 +1,11 @@
+{
+  "name": "aethermon-harness",
+  "private": true,
+  "description": "Headless TurboWarp player used to playtest the built .sb3",
+  "scripts": {
+    "postinstall": "node -e \"require('fs').copyFileSync('node_modules/@turbowarp/packager/dist/scaffolding/scaffolding-min.js','scaffolding-min.js')\""
+  },
+  "dependencies": {
+    "@turbowarp/packager": "^3.14.0"
+  }
+}

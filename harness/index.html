@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;background:#000}#project{width:640px;height:480px}</style></head>
+<body><div id="project"></div><script>
+// Test hook: capture the Aether Engine instance when TurboWarp's unsandboxed loader registers it.
+(() => { let current;
+  Object.defineProperty(window, 'Scratch', { configurable: true,
+    get () { if (current && current.extensions && !current.extensions.__hooked) { const reg = current.extensions.register;
+               current.extensions.register = (ext) => { if (ext.getInfo && ext.getInfo().id === 'aether') window.engine = ext; return reg.call(current.extensions, ext); };
+               current.extensions.__hooked = true; } return current; },
+    set (v) { current = v; } }); })();
+</script><script src="scaffolding-min.js"></script><script>
+const S = new Scaffolding.Scaffolding();
+S.width = 640; S.height = 480; S.resizeMode = 'preserve-ratio';
+S.setup(); S.appendTo(document.getElementById('project'));
+const vm = S.vm; window.vm = vm; window.S = S;
+vm.securityManager.getSandboxMode = () => Promise.resolve('unsandboxed');
+vm.securityManager.canLoadExtensionFromProject = () => Promise.resolve(true);
+vm.setCompilerOptions({ enabled: true, warpTimer: false });
+vm.setInterpolation(true); vm.setFramerate(30);
+vm.renderer.setUseHighQualityRender(true);
+window.loadSb3 = async (url) => {
+  const buf = await (await fetch(url)).arrayBuffer();
+  await S.loadProject(buf); window.loaded = true;
+};
+window.errors = []; window.addEventListener('error', e => errors.push(String(e.message) + ' @ ' + (e.error && e.error.stack ? e.error.stack.split('\n').slice(0, 4).join(' / ') : '')));
+</script></body></html>

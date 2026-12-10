@@ -1,0 +1,456 @@
+"""Build AETHERMON on the Aether Engine.
+
+Input:  base.sb3 (the last Breach Engine build — the source of every asset and all story code)
+Output: AETHERMON.sb3
+
+Steps
+  1. remove the Breach Engine (Map, PlayerHitbox, EXAMPLE GAME OBJECT, point player, Darkness, stage debug console)
+  2. add World / WorldRoof (level art layers) and Engine (setup + the per-frame loop)
+  3. point the Director, Player and Font at the engine instead of Breach
+  4. embed the Aether Engine extension with the level geometry
+  5. prune variables, lists, broadcasts and monitors nothing uses any more
+"""
+import base64
+import io
+import json
+import os
+import sys
+import zipfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'tools'))
+from sb import Op, Project, Script, V, check_integrity  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BREACH_SPRITES = {'Map', 'PlayerHitbox', 'EXAMPLE GAME OBJECT', 'point player', 'Darkness'}
+WORLD_SCALE = 140                       # % — world units to stage pixels
+LEGACY_SCALE = WORLD_SCALE / 100        # Breach passed spawns as -world * 1.4
+
+# NPCs the player cannot walk through: (shown var, x var, y var, half width, half height, levels)
+OBSTACLES = [
+    ('MomVis', 'MomX', 'MomY', 10, 6, 'house,lab'),
+    ('EVis', 'EX', 'EY', 10, 6, '*'),
+    ('AVis', 'AX', 'AY', 10, 6, '*'),
+    ('T1Vis', 'T1X', 'T1Y', 10, 6, 'mitis'),
+    ('T2Vis', 'T2X', 'T2Y', 10, 6, 'mitis'),
+    ('T3Vis', 'T3X', 'T3Y', 10, 6, 'mitis'),
+    ('GVis', 'GX', 'GY', 35, 6, 'mitis'),
+]
+
+
+def sprite(name, costumes, layer, blocks=None):
+    return {'isStage': False, 'name': name, 'variables': {}, 'lists': {}, 'broadcasts': {}, 'blocks': blocks or {},
+            'comments': {}, 'currentCostume': 0, 'costumes': costumes, 'sounds': [], 'volume': 100,
+            'layerOrder': layer, 'visible': False, 'x': 0, 'y': 0, 'size': 100, 'direction': 90,
+            'draggable': False, 'rotationStyle': "don't rotate"}
+
+
+def remove_breach(p):
+    old_map = p.target('Map')
+    p.data['targets'] = [t for t in p.data['targets'] if t['name'] not in BREACH_SPRITES]
+    p.stage['blocks'] = {}          # Breach's debug console, FPS counter and volume loop
+    p.stage['comments'] = {k: c for k, c in p.stage['comments'].items() if '_twconfig_' in (c.get('text') or '')}
+    return old_map
+
+
+def add_world_sprites(p, old_map):
+    blank = next(c for c in old_map['costumes'] if c['name'] == 'blank')
+    floors = [blank] + [c for c in old_map['costumes'] if c['name'].endswith('_floor')]
+    roofs = [blank] + [c for c in old_map['costumes'] if c['name'].endswith('_roof')]
+    order = [t['name'] for t in sorted(p.data['targets'][1:], key=lambda t: t['layerOrder'])]
+    order.insert(0, 'World')                                   # level floor at the very back
+    order.insert(order.index('TownRoofHD'), 'WorldRoof')       # roofs/canopies just under the crisp town roofs
+    order.append('Engine')
+    p.data['targets'] += [sprite('World', floors, 0), sprite('WorldRoof', roofs, 0), sprite('Engine', [blank], 0)]
+    for t in p.data['targets'][1:]:
+        t['layerOrder'] = order.index(t['name']) + 1
+    for name in ('TownHD', 'TownRoofHD'):                      # now drawn by the engine
+        t = p.target(name)
+        t['blocks'] = {}
+        t['visible'] = False
+
+
+def build_engine_scripts(p):
+    s = Script(p, p.target('Engine'))
+    setup = [s.stmt('aether_clearBindings'),
+             s.stmt('aether_setWorldScale', SCALE=WORLD_SCALE),
+             s.stmt('aether_bindLayer', SUFFIX='_floor', SPRITE='World'),
+             s.stmt('aether_bindLayer', SUFFIX='_roof', SPRITE='WorldRoof'),
+             s.stmt('aether_bindOverlay', SPRITE='TownHD', LEVEL='mitis'),
+             s.stmt('aether_bindOverlay', SPRITE='TownRoofHD', LEVEL='mitis')]
+    setup += [s.stmt('aether_addObstacle', VIS=vis, X=x, Y=y, HW=hw, HH=hh, LEVELS=lv) for vis, x, y, hw, hh, lv in OBSTACLES]
+    setup += [s.hide(), s.forever([s.stmt('aether_tick'), s.broadcast('movetick')])]
+    s.hat_flag(setup)
+
+
+def world_coord(script, value_input):
+    """Legacy spawn argument (-world * 1.4, Breach screen offset) -> world coordinate input value."""
+    kind, payload = value_input[0], value_input[1]
+    if isinstance(payload, list) and payload[0] in (4, 5, 6, 7, 8, 10):
+        return round(-float(payload[1]) / LEGACY_SCALE, 2)
+    # subtract('0', multiply(<arg>, '1.4'))  ->  <arg>
+    sub = script.B[payload]
+    assert sub['opcode'] == 'operator_subtract', sub['opcode']
+    mul = script.B[sub['inputs']['NUM2'][1]]
+    assert mul['opcode'] == 'operator_multiply', mul['opcode']
+    return mul['inputs']['NUM1'][1]
+
+
+def patch_director(p):
+    s = Script(p, p.target('Director'))
+    B = s.B
+
+    # LoadLevel(lv, x, y): world coordinates in, engine does the rest.
+    define = s.proc_body('LoadLevel')
+    proto = B[B[define]['inputs']['custom_block'][1]]
+    arg_names = json.loads(proto['mutation']['argumentnames'])
+    old_body = B[define]['next']
+    s.delete_tree(old_body, follow_next=True)
+    arg = lambda n: Op('argument_reporter_string_number', fields={'VALUE': n})
+    body = s.seq([s.set_var('level', arg(arg_names[0])),
+                  s.stmt('aether_loadLevel', LEVEL=arg(arg_names[0]), X=arg(arg_names[1]), Y=arg(arg_names[2])),
+                  s.wait(0.2)])
+    B[define]['next'] = body
+    B[body]['parent'] = define
+
+    # Every caller passed Breach's inverted screen offsets; convert them to world coordinates.
+    calls = [bid for bid, b in B.items() if isinstance(b, dict) and b['opcode'] == 'procedures_call'
+             and b['mutation']['proccode'].startswith('LoadLevel')]
+    keys = json.loads(B[calls[0]]['mutation']['argumentids'])
+    for bid in calls:
+        for key in keys[1:]:
+            new_value = world_coord(s, B[bid]['inputs'][key])
+            if isinstance(new_value, (int, float)):
+                s.set_input(bid, key, new_value)
+            else:                                  # an argument reporter block id: keep it, drop the wrapper
+                old_wrapper = B[bid]['inputs'][key][1]
+                B[B[old_wrapper]['inputs']['NUM2'][1]]['inputs']['NUM1'] = [1, [10, '']]
+                B[bid]['inputs'][key] = [3, new_value, [10, '']]
+                B[new_value]['parent'] = bid
+                s.delete_tree(old_wrapper)
+
+    # 'map goto' teleports: [set MapGX, set MapGY, broadcast map goto] -> one engine teleport.
+    for bid in [b for b, v in B.items() if isinstance(v, dict) and v['opcode'].startswith('event_broadcast')]:
+        menu = B[bid]['inputs']['BROADCAST_INPUT'][1]
+        name = B[menu]['fields']['BROADCAST_OPTION'][0] if isinstance(menu, str) else menu[1]
+        if name == 'map goto':
+            set_y = B[bid]['parent']
+            set_x = B[set_y]['parent']
+            target = {}
+            for setter, axis in ((set_x, 'x'), (set_y, 'y')):
+                value = B[setter]['inputs']['VALUE']
+                payload = value[1]
+                if isinstance(payload, list) and payload[0] == 12:            # $global x / $global y
+                    target[axis] = V('PlX' if axis == 'x' else 'PlY')
+                else:                                                          # multiply(L, size / 100)
+                    literal = B[payload]['inputs']['NUM1'][1][1]
+                    target[axis] = -float(literal)
+            tp = s.stmt('aether_teleport', X=target['x'], Y=target['y'])
+            s.unlink(set_x)
+            s.unlink(set_y)
+            s.replace(bid, tp)
+        elif name == 'cam sync':
+            s.replace(bid, s.stmt('aether_snapCamera'))
+
+    # The load_complete handshake is gone (loading is synchronous now).
+    for bid, b in list(B.items()):
+        if isinstance(b, dict) and b['opcode'] == 'event_whenbroadcastreceived' and b['fields']['BROADCAST_OPTION'][0] == 'load_complete':
+            s.delete_tree(bid, follow_next=True)
+    for bid, b in list(B.items()):
+        if isinstance(b, dict) and b['opcode'] == 'data_setvariableto' and b['fields']['VARIABLE'][0] == 'LevelReady':
+            s.unlink(bid)
+
+
+def patch_player(p):
+    s = Script(p, p.target('Player'))
+    B = s.B
+    hat = next(b for b, v in B.items() if isinstance(v, dict) and v['opcode'] == 'event_whenbroadcastreceived'
+               and v['fields']['BROADCAST_OPTION'][0] == 'movetick')
+    guard = B[B[hat]['next']]                                          # if PMode = 1
+    first = guard['inputs']['SUBSTACK'][1]
+    assert B[first]['fields']['VARIABLE'][0] == 'PlX'
+    s.unlink(B[first]['next'])                                         # set PlY from the map offset
+    s.unlink(first)                                                    # set PlX from the map offset
+    def sets(block_id, name):
+        b = B.get(block_id)
+        return isinstance(b, dict) and b['opcode'] == 'data_setvariableto' and b['fields']['VARIABLE'][0] == name
+    walk = next(b for b, v in B.items() if isinstance(v, dict) and v['opcode'] == 'control_if_else'
+                and s.top_of(b) == hat and sets(v['inputs']['SUBSTACK'][1], 'PlWalk'))
+    s.set_input(walk, 'CONDITION', Op('aether_isMoving'), boolean=True)
+    then_first = B[walk]['inputs']['SUBSTACK'][1]                      # set PlWalk 1
+    direction_tree = B[then_first]['next']
+    assert B[direction_tree]['opcode'] == 'control_if_else'
+    s.replace(direction_tree, s.set_var('PlDir', Op('aether_facing')))
+
+
+def patch_font(p):
+    s = Script(p, p.target('Font'))
+    for bid, b in list(s.B.items()):
+        if isinstance(b, dict) and b['opcode'] == 'data_setvariableto' and b['fields']['VARIABLE'][0] in ('doplayermove?', 'DlgPrevMove'):
+            s.unlink(bid)
+
+
+def png_asset(p, path, resolution, centre):
+    """Register a PNG as a costume asset and return its costume entry."""
+    import hashlib
+    data = open(path, 'rb').read()
+    md5 = hashlib.md5(data).hexdigest()
+    p.new_assets[md5 + '.png'] = data
+    name = os.path.splitext(os.path.basename(path))[0]
+    return {'name': name, 'bitmapResolution': resolution, 'dataFormat': 'png', 'assetId': md5, 'md5ext': md5 + '.png',
+            'rotationCenterX': centre[0], 'rotationCenterY': centre[1]}
+
+
+def image_asset(p, image, name, fmt, resolution, centre):
+    """Register a PIL image as a costume asset (png keeps alpha; jpg for large opaque art)."""
+    import hashlib
+    buf = io.BytesIO()
+    image.save(buf, 'JPEG', quality=90, subsampling=0) if fmt == 'jpg' else image.save(buf, 'PNG', optimize=True)
+    data = buf.getvalue()
+    md5 = hashlib.md5(data).hexdigest()
+    p.new_assets[f'{md5}.{fmt}'] = data
+    return {'name': name, 'bitmapResolution': resolution, 'dataFormat': fmt, 'assetId': md5, 'md5ext': f'{md5}.{fmt}',
+            'rotationCenterX': centre[0], 'rotationCenterY': centre[1]}
+
+
+def install_world_art(p):
+    """Use the regenerated Route 1 + Mitis world (tools/world_art.py) and fade the town overlays into it."""
+    from PIL import Image
+    import numpy as np
+    Image.MAX_IMAGE_PIXELS = None
+    art = os.path.join(HERE, 'art_world')
+    for sprite_name, costume_name, path, fmt in (('World', 'mitis_floor', 'world_floor.jpg', 'jpg'), ('WorldRoof', 'mitis_roof', 'world_roof.png', 'png')):
+        costumes = p.target(sprite_name)['costumes']
+        i = next(k for k, c in enumerate(costumes) if c['name'] == costume_name)
+        c = costumes[i]
+        costumes[i] = image_asset(p, Image.open(os.path.join(art, path)), costume_name, fmt, 1, (c['rotationCenterX'], c['rotationCenterY']))
+    fades = {'TownHD': (Image.open(os.path.join(art, 'town_floor_alpha.png')), False),
+             'TownRoofHD': (Image.open(os.path.join(art, 'town_cover.png')), True)}
+    for name, (mask, invert) in fades.items():
+        c = p.target(name)['costumes'][0]
+        img = Image.open(io.BytesIO(p.zip.read(c['md5ext']))).convert('RGBA')
+        m = np.asarray(mask.resize(img.size, Image.BILINEAR)).astype(np.float32) / 255
+        a = np.asarray(img).copy()
+        a[..., 3] = (a[..., 3] * ((1 - m) if invert else m)).astype(np.uint8)
+        p.target(name)['costumes'][0] = image_asset(p, Image.fromarray(a), c['name'], 'png', c['bitmapResolution'],
+                                                    (c['rotationCenterX'], c['rotationCenterY']))
+
+
+MONS = ['cindrel', 'dripling', 'sproutle', 'zaprat', 'dusklet', 'glimmo', 'frostle',      # icon numbers 1-7 (starters)
+        'bramblor', 'pipsqueet', 'grubbit', 'mothmallow']                              # 8-11 (wild)
+
+
+def install_creature_art(p):
+    """Swap every creature costume for the hand-built SVG art from tools/creatures.py.
+    Costume names, sizes and rotation centres stay the same, so no script changes are needed.
+    The player's battle sprite (BMonP) is mirrored to face the opponent."""
+    from PIL import Image, ImageOps
+    import subprocess, tempfile
+    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    import creatures
+    tmp = tempfile.mkdtemp()
+    big = {}
+    for n in MONS + ['sproutle_sleep']:
+        svg = creatures.render(n[:-6] if n.endswith('_sleep') else n, tmp, sleep=n.endswith('_sleep'))
+        hi = svg[:-4] + '_hi.png'
+        subprocess.run(['rsvg-convert', '-w', '800', '-h', '880', svg, '-o', hi], check=True)
+        big[n] = Image.open(hi).convert('RGBA')
+
+    def costume_img(n, mirror=False):
+        im = big[n].resize((400, 440), Image.LANCZOS)
+        return ImageOps.mirror(im) if mirror else im
+
+    def icon(n, w, h, pad):
+        im = big[n]
+        im = im.crop(im.getbbox())
+        k = min((w - 2 * pad) / im.width, (h - pad) / im.height)
+        im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        out = Image.new('RGBA', (w, h))
+        out.alpha_composite(im, ((w - im.width) // 2, h - im.height))
+        return out
+
+    def replace(target, name, image):
+        cs = p.target(target)['costumes']
+        i = next(k for k, c in enumerate(cs) if c['name'] == name)
+        c = cs[i]
+        cs[i] = image_asset(p, image, name, 'png', c['bitmapResolution'], (c['rotationCenterX'], c['rotationCenterY']))
+
+    for c in list(p.target('Starters')['costumes']):
+        replace('Starters', c['name'], costume_img(c['name']))
+    for c in list(p.target('BMonE')['costumes']):
+        replace('BMonE', c['name'], costume_img(c['name']))
+    for c in list(p.target('BMonP')['costumes']):
+        replace('BMonP', c['name'], costume_img(c['name'], mirror=True))
+    for k, n in enumerate(MONS, 1):
+        replace('Font', f'mon{k}', icon(n, 120, 120, 4))
+        replace('Font', f'big{k}', icon(n, 320, 340, 10))
+
+
+def rebuild_menu(p):
+    """Swap in the new menu art. Costume names are unchanged, so the menu's state logic is untouched."""
+    menu = p.target('MainMenu')
+    art = os.path.join(HERE, 'art_menu')
+    for i, c in enumerate(menu['costumes']):
+        menu['costumes'][i] = png_asset(p, os.path.join(art, c['name'] + '.png'), 2, (640, 480))
+
+
+def add_menu_fx(p):
+    """Ambient motion for the menu: the crystal glow breathes and soft motes drift upward."""
+    art = os.path.join(HERE, 'art_menu')
+    fx = sprite('MenuFX', [png_asset(p, os.path.join(art, n + '.png'), 1, (c, c)) for n, c in
+                           (('fx_glow', 130), ('fx_mote', 32), ('fx_mote2', 32))], 0)
+    p.data['targets'].append(fx)
+    fx['layerOrder'] = max(t['layerOrder'] for t in p.data['targets'][1:]) + 1
+    s = Script(p, fx)
+    menu_screen = lambda: Op('sensing_of', fields={'PROPERTY': 'MenuScreen'}, OBJECT=s.menu('sensing_of_object_menu', 'OBJECT', 'MainMenu'))
+    sine = lambda speed: Op('operator_mathop', fields={'OPERATOR': 'sin'}, NUM=Op('operator_multiply', NUM1=Op('sensing_timer'), NUM2=speed))
+    costume = lambda name: s.stmt('looks_switchcostumeto', COSTUME=s.menu('looks_costume', 'COSTUME', name) if isinstance(name, str) else name)
+    ghost = lambda value: s.stmt('looks_seteffectto', fields={'EFFECT': 'GHOST'}, VALUE=value)
+    on_menu = lambda: Op('operator_equals', OPERAND1=menu_screen(), OPERAND2=0)
+
+    # the parent sprite is the crystal glow inside the cave mouth
+    s.hat_flag([s.hide(), costume('fx_glow'), s.stmt('motion_gotoxy', X=0, Y=-58), s.stmt('looks_setsizeto', SIZE=100),
+                ghost(100), s.wait(0.1), s.stmt('looks_gotofrontback', fields={'FRONT_BACK': 'front'}), s.stmt('looks_show'),
+                s.forever([s.if_(on_menu(),
+                                 [ghost(Op('operator_add', NUM1=42, NUM2=Op('operator_multiply', NUM1=16, NUM2=sine(140)))),
+                                  s.stmt('looks_setsizeto', SIZE=Op('operator_add', NUM1=100, NUM2=Op('operator_multiply', NUM1=7, NUM2=sine(140))))],
+                                 [ghost(100)])])])
+    s.hat_flag([s.wait(0.6), s.forever([s.stmt('control_create_clone_of', CLONE_OPTION=s.menu('control_create_clone_of_menu', 'CLONE_OPTION', '_myself_')),
+                                       s.wait(0.42)])], y=400)
+    life = 170
+    s.hat_clone([costume(Op('operator_random', FROM=2, TO=3)),
+                 s.stmt('looks_setsizeto', SIZE=Op('operator_random', FROM=22, TO=52)),
+                 s.stmt('motion_gotoxy', X=Op('operator_random', FROM=-140, TO=318), Y=Op('operator_random', FROM=-250, TO=-150)),
+                 s.set_var('drift', Op('operator_random', FROM=-40, TO=40), local=True),
+                 s.set_var('age', 0, local=True),
+                 s.repeat(life, [s.change_var('age', 1, local=True),
+                                 s.stmt('motion_changeyby', DY=0.9),
+                                 s.stmt('motion_changexby', DX=Op('operator_divide', NUM1=V('drift', local=True), NUM2=120)),
+                                 s.if_(on_menu(),
+                                       [ghost(Op('operator_add', NUM1=35, NUM2=Op('operator_multiply', NUM1=65 / (life / 2),
+                                             NUM2=Op('operator_mathop', fields={'OPERATOR': 'abs'}, NUM=Op('operator_subtract', NUM1=V('age', local=True), NUM2=life / 2)))))],
+                                       [ghost(100)])]),
+                 s.stmt('control_delete_this_clone')], y=800)
+    for message in ('new game', 'continue game'):
+        s.hat_receive(message, [s.hide(), s.stmt('control_stop', fields={'STOP_OPTION': 'other scripts in sprite'}),
+                                s.stmt('control_delete_this_clone')], x=600, y=0 if message == 'new game' else 200)
+    # stop's mutation is required by the editor for the "other scripts" form
+    for b in s.B.values():
+        if isinstance(b, dict) and b['opcode'] == 'control_stop':
+            b['mutation'] = {'tagName': 'mutation', 'children': [], 'hasnext': 'true'}
+
+
+def fix_effect_inputs(p):
+    """Old builds wrote 'change effect by' with a VALUE input; Scratch reads CHANGE, so every fade changed by 0."""
+    fixed = 0
+    for t in p.data['targets']:
+        for b in t['blocks'].values():
+            if isinstance(b, dict) and b['opcode'] == 'looks_changeeffectby' and 'CHANGE' not in b['inputs'] and 'VALUE' in b['inputs']:
+                b['inputs']['CHANGE'] = b['inputs'].pop('VALUE')
+                fixed += 1
+    return fixed
+
+
+def embed_extension(p):
+    src = open(os.path.join(HERE, 'engine', 'aether_engine.js')).read()
+    levels = open(os.path.join(HERE, 'levels.json')).read()
+    marker = '/*@LEVELS@*/ {}'
+    assert marker in src
+    src = src.replace(marker, levels)
+    p.data['extensions'] = ['aether']
+    p.data['extensionURLs'] = {'aether': 'data:application/javascript;base64,' + base64.b64encode(src.encode()).decode()}
+    for c in p.stage['comments'].values():
+        if '_twconfig_' in (c.get('text') or ''):
+            head, cfg = c['text'].rsplit('\n', 1)
+            conf = json.loads(cfg.split(' // _twconfig_')[0])
+            conf['hq'] = True
+            c['text'] = head + '\n' + json.dumps(conf, separators=(',', ':')) + ' // _twconfig_'
+    return len(src)
+
+
+def prune(p):
+    used_vars, used_lists, used_bc = set(), set(), set()
+    for t in p.data['targets']:
+        for b in t['blocks'].values():
+            if isinstance(b, list):                    # top-level variable reporter
+                (used_vars if b[0] == 12 else used_lists).add(b[2] if len(b) > 2 else b[1])
+                continue
+            f = b['fields']
+            if 'VARIABLE' in f:
+                used_vars.add(f['VARIABLE'][1])
+            if 'LIST' in f:
+                used_lists.add(f['LIST'][1])
+            if 'BROADCAST_OPTION' in f:
+                used_bc.add(f['BROADCAST_OPTION'][1])
+            for v in b['inputs'].values():
+                for x in v[1:]:
+                    if isinstance(x, list) and x and x[0] == 12:
+                        used_vars.add(x[2])
+                    elif isinstance(x, list) and x and x[0] == 13:
+                        used_lists.add(x[2])
+                    elif isinstance(x, list) and x and x[0] == 11:
+                        used_bc.add(x[2])
+    report = {}
+    for t in p.data['targets']:
+        for key, used in (('variables', used_vars), ('lists', used_lists)):
+            before = len(t[key])
+            t[key] = {k: v for k, v in t[key].items() if k in used}
+            report[key] = report.get(key, 0) + before - len(t[key])
+    before = len(p.stage['broadcasts'])
+    p.stage['broadcasts'] = {k: v for k, v in p.stage['broadcasts'].items() if k in used_bc}
+    report['broadcasts'] = before - len(p.stage['broadcasts'])
+    names = {t['name'] for t in p.data['targets']}
+    keep = []
+    for m in p.data['monitors']:
+        if m.get('opcode') == 'data_variable' and m['id'] not in used_vars:
+            continue
+        if m.get('opcode') == 'data_listcontents' and m['id'] not in used_lists:
+            continue
+        if m.get('spriteName') and m['spriteName'] not in names:
+            continue
+        keep.append(m)
+    report['monitors'] = len(p.data['monitors']) - len(keep)
+    p.data['monitors'] = keep
+    return report
+
+
+def write(p, out):
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('project.json', json.dumps(p.data, separators=(',', ':')))
+        names = set()
+        for t in p.data['targets']:
+            for asset in t['costumes'] + t['sounds']:
+                names.add(asset['md5ext'])
+        for name in sorted(names):
+            data = p.new_assets[name] if name in p.new_assets else p.zip.read(name)
+            z.writestr(name, data, zipfile.ZIP_STORED)
+
+
+def main(src, out):
+    p = Project(src)
+    p.new_assets = {}
+    old_map = remove_breach(p)
+    add_world_sprites(p, old_map)
+    build_engine_scripts(p)
+    patch_director(p)
+    patch_player(p)
+    patch_font(p)
+    fades = fix_effect_inputs(p)
+    install_world_art(p)
+    install_creature_art(p)
+    rebuild_menu(p)
+    add_menu_fx(p)
+    size = embed_extension(p)
+    report = prune(p)
+    problems = check_integrity(p)
+    if problems:
+        for pr in problems[:20]:
+            print('PROBLEM', pr)
+        raise SystemExit(f'{len(problems)} integrity problems')
+    write(p, out)
+    print(f'fixed {fades} fade blocks | extension {size // 1024} KB | pruned {report} | targets {len(p.data["targets"])} | wrote {out} ({os.path.getsize(out) // 1024 // 1024} MB)')
+
+
+if __name__ == '__main__':
+    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, 'base.sb3'),
+         sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, 'out', 'AETHERMON.sb3'))
