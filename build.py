@@ -273,12 +273,17 @@ def install_creature_art(p):
 
 
 def install_ui_art(p):
-    """Battle menu (BMenuUI) and starter cards (StarterCard) from tools/ui_art.py."""
+    """Battle menus, info panels, bars and level text, starter cards (tools/ui_art.py) and the battle
+    trainers (tools/trainers.py)."""
+    import trainers
     import ui_art
-    for name, (target, image, centre) in ui_art.all_costumes().items():
-        cs = p.target(target)['costumes']
-        i = next(k for k, c in enumerate(cs) if c['name'] == name)
-        cs[i] = image_asset(p, image, name, 'png', ui_art.RES, centre)
+    art = [(n, t, im, c) for n, (t, im, c) in ui_art.all_costumes().items()]
+    art += [(n, 'BTrP' if n == 'player' else 'BTrM', trainers.costume(n), (64, 64)) for n in trainers.TRAINERS]
+    for name, targets, image, centre in art:
+        for target in (targets if isinstance(targets, tuple) else (targets,)):
+            cs = p.target(target)['costumes']
+            i = next(k for k, c in enumerate(cs) if c['name'] == name)
+            cs[i] = image_asset(p, image, name, 'png', ui_art.RES, centre)
 
 
 # Battle layout, laid out like the refs (docs/STYLE_FROM_REFS.md): enemy info top right, player info at the
@@ -288,6 +293,8 @@ MENU_Y = -185
 MON_P = (-165, -150)               # player creature (was -160, -28 when it stood front-on)
 PANEL_E = (192, 460, 200)          # enemy panel: resting x, hidden x, y
 PANEL_P = (-192, -460, 10)
+TRAINER_E = (160, 103)             # trainers stand on the creatures' platforms (were 262, 74 and -250, -52)
+TRAINER_P = (-160, -65)
 
 
 def patch_battle_layout(p):
@@ -332,6 +339,18 @@ def patch_battle_layout(p):
                       ('BarPH', PANEL_P[2] + 2), ('BarPE', PANEL_P[2] - 13), ('LvBadgeP', PANEL_P[2] + 19)):
         s, g = gotoxy(target)
         s.set_input(g, 'Y', y)
+
+    # trainers: resting x inside the slide formula, and y in their gotoxy
+    for target, (old_x, old_y), (x, y) in (('BTrM', ('262', '74'), TRAINER_E), ('BTrP', ('-250', '-52'), TRAINER_P)):
+        s = Script(p, p.target(target))
+        for bid, b in list(s.B.items()):
+            if not (isinstance(b, dict) and b['opcode'] in ('operator_multiply', 'operator_add')):
+                continue
+            for key, v in b['inputs'].items():
+                if isinstance(v[1], list) and v[1][1] == old_x and b['opcode'] == 'operator_multiply':
+                    s.set_input(bid, key, x)
+                elif isinstance(v[1], list) and v[1][1] == old_y and b['opcode'] == 'operator_add':
+                    s.set_input(bid, key, y)
 
     # player creature, and the attack effects that start or land on it
     s, g = gotoxy('BMonP')

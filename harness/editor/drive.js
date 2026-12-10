@@ -27,6 +27,11 @@ const { execSync } = require('child_process');
     else if (op === 'wait') await page.waitForTimeout(a * 1000);
     else if (op === 'key') await page.evaluate(([k, d]) => vm.postIOData('keyboard', { key: k, isDown: d }), [a, b]);
     else if (op === 'click') { const [x, y] = await stagePoint(a, b); await page.mouse.click(x, y); }
+    else if (op === 'vmclick') {      // mouse straight into the VM at stage (x, y): what Scratch's mouse blocks read
+      const at = (down) => page.evaluate(([x, y, d]) => vm.postIOData('mouse',
+        { x: x + 320, y: 240 - y, canvasWidth: 640, canvasHeight: 480, isDown: d }), [a, b, down]);
+      await at(false); await page.waitForTimeout(100); await at(true); await page.waitForTimeout(150); await at(false);
+    }
     else if (op === 'xclick') execSync(`DISPLAY=:99 xdotool mousemove ${a} ${b} click 1`);
     else if (op === 'eval') results[a] = await page.evaluate(b);
     else if (op === 'shot') execSync(`DISPLAY=:99 import -window root ${prefix}_${a}.png`);

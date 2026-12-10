@@ -9,6 +9,11 @@ build.py uses the same numbers for the mouse hit boxes.
 
 Starter cards (StarterCard card1..card7): name, type badge, description, moves and Choose button.
 
+Info panels like the refs: a dark slate slanted panel with a type-colour stripe, the name, HP / EN
+tags (PanelE <enemy>, PanelP p1..p7); the bars (hp0..hp40, en0..en40) and the level text
+(lv1..lv30) are separate sprites that ride on the panel at fixed offsets (see build.py).
+Items menu (BItemsUI bi1..bi3): three buttons on the rows the Director's hit boxes use.
+
 usage: ui_art.py <out_dir>
 """
 import os
@@ -141,6 +146,70 @@ def move_menu(starter, sel):
     return c.image()
 
 
+ENEMIES = {'bramblor': ('Bramblor', '#349654'), 'pipsqueet': ('Pipsqueet', '#4088c8'),
+           'grubbit': ('Grubbit', '#7ab83c'), 'mothmallow': ('Mothmallow', '#9e7ccc')}
+SLATE, SLATE_TOP, SLATE_EDGE = '#3a3f4e', '#474d5e', '#1c1f28'
+BAR_W, BAR_H = 180, 9                                       # stage units, centred on the sprite
+HP_COLOURS = [(5, '#e85a46'), (10, '#ecbc3c'), (40, '#4fd66a')]   # last frame of each band, as before
+
+
+def panel(name, accent):
+    """240 x 70 stage units; bars at (+10, +2) and (+10, -13), level text at (+88, +19)."""
+    c = Canvas(240, 70)
+    k = c.k
+    pts = lambda grow: [c.pt(-117 - grow, 33 + grow), c.pt(117 + grow, 33 + grow), c.pt(103 + grow, -33 - grow),
+                        c.pt(-117 - grow, -33 - grow)]
+    c.d.polygon([(x + 2 * k, y + 3 * k) for x, y in pts(1.5)], fill=(10, 12, 20, 90))          # drop shadow
+    c.d.polygon(pts(1.5), fill=rgb(SLATE_EDGE))
+    c.d.polygon(pts(0), fill=rgb(SLATE))
+    top = pts(0)
+    c.d.polygon([top[0], top[1], c.pt(110, 6), c.pt(-117, 6)], fill=rgb(SLATE_TOP))          # lit upper half
+    c.d.line([c.pt(-117, 32), c.pt(116, 32)], fill=rgb('#6a7186'), width=k)
+    c.d.rectangle((*c.pt(-117, 33), *c.pt(-109, -33)), fill=rgb(accent))                     # type stripe
+    c.text(-100, 19, name, BOLD, 16, anchor='lm', stroke=1.2)
+    for y, label, fill in ((2, 'HP', '#d8dce6'), (-13, 'EN', '#c8b4f4')):
+        x0, x1 = c.pt(-99, y + 5)[0], c.pt(-82, y - 5)[0]
+        c.d.rounded_rectangle((x0, c.pt(0, y + 5)[1], x1, c.pt(0, y - 5)[1]), 3 * k, fill=rgb(fill))
+        c.text(-90.5, y, label, BOLD, 7.5, fill=SLATE_EDGE)
+    return c.image()
+
+
+def bar(kind, n):
+    """hp<n> / en<n>, n of 40 filled: dark track, bright fill with a light top edge."""
+    c = Canvas(BAR_W, BAR_H)
+    k = c.k
+    fill = '#a66ef0' if kind == 'en' else next(col for top, col in HP_COLOURS if n <= top)
+    box = lambda x0, y0, x1, y1: (*c.pt(x0, y0), *c.pt(x1, y1))
+    c.d.rounded_rectangle(box(-90, 4.5, 90, -4.5), 4.5 * k, fill=rgb(SLATE_EDGE))
+    c.d.rounded_rectangle(box(-88.5, 3, 88.5, -3), 3 * k, fill=rgb('#262a36'))
+    if n:
+        w = 177 * n / 40
+        c.d.rounded_rectangle(box(-88.5, 3, -88.5 + max(w, 6), -3), 3 * k, fill=rgb(fill))
+        c.d.rounded_rectangle(box(-87.5, 2, -88.5 + max(w, 6) - 1, 0.5), 1.5 * k,
+                              fill=mix(rgb(fill), (255, 255, 255, 255), 0.45))
+    return c.image()
+
+
+def badge(lv):
+    """30 x 18 stage units: 'Lv. N' in white, right-aligned, like the refs."""
+    c = Canvas(30, 18)
+    c.text(14, 0, f'Lv.{lv}', BOLD, 12, anchor='rm', stroke=1.1)
+    return c.image()
+
+
+ITEMS = [('Small Meds', '#3fa86a'), ('Capture Disc', '#3a78c8'), ('Cancel', '#5f6478')]
+ITEM_ROWS = [(0, 33, 236, 32), (0, -5, 236, 32), (0, -43, 236, 32)]   # Director hit boxes, sprite at (175, -60)
+
+
+def items_menu(sel):
+    """276 x 146 stage units. The counts ('x3') are drawn by the Font sprite at x 262 (+87 here)."""
+    c = Canvas(276, 146)
+    for k, ((label, colour), (x, y, w, h)) in enumerate(zip(ITEMS, ITEM_ROWS), 1):
+        c.hexagon(x, y, w, h, colour, selected=k == sel)
+        c.text(x - 92, y + 1, label, BOLD, 15, anchor='lm', stroke=1.4)
+    return c.image()
+
+
 def wrap(draw, s, f, width):
     lines, line = [], ''
     for word in s.split():
@@ -199,7 +268,7 @@ def card(starter):
 
 
 def all_costumes():
-    """name -> (sprite, image, rotation centre in costume px)."""
+    """name -> (sprite or sprites, image, rotation centre in costume px)."""
     out = {}
     for k in range(1, 5):
         out[f'm{k}'] = ('BMenuUI', command_menu(k), (MENU_W, MENU_H))
@@ -207,6 +276,17 @@ def all_costumes():
         for k in range(1, 8):
             out[f'mv{s}_{k}'] = ('BMenuUI', move_menu(s, k), (MENU_W, MENU_H))
         out[f'card{s}'] = ('StarterCard', card(s), (226, 296))
+        out[f'p{s}'] = ('PanelP', panel(STARTERS[s - 1][0], STARTERS[s - 1][3]), (240, 70))
+    for key, (name, accent) in ENEMIES.items():
+        out[key] = ('PanelE', panel(name, accent), (240, 70))
+    for n in range(41):
+        hp, en = bar('hp', n), bar('en', n)
+        out[f'hp{n}'] = (('BarEH', 'BarPH'), hp, (BAR_W, BAR_H))
+        out[f'en{n}'] = (('BarEE', 'BarPE'), en, (BAR_W, BAR_H))
+    for lv in range(1, 31):
+        out[f'lv{lv}'] = (('LvBadgeE', 'LvBadgeP'), badge(lv), (30, 18))
+    for k in range(1, 4):
+        out[f'bi{k}'] = ('BItemsUI', items_menu(k), (276, 146))
     return out
 
 

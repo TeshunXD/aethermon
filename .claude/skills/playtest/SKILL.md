@@ -40,13 +40,14 @@ bash harness/editor/start.sh /tmp/preview.sb3
 NODE_PATH=$(npm root -g) node harness/editor/drive.js /tmp/steps.json shots/cindrel
 ```
 
-`battle` shoots the command menu and the move menu, `yard` the starter card, `icons` the
-Roriawatch party icons. This checks placement and art only; scripts do not run.
+`battle` shoots the command menu and the move menu, `items` the Items list, `intro <trainer>`
+the trainer intro, `yard` the starter card, `icons` the Roriawatch party icons. This checks placement and art only; scripts do not run.
 
 drive.js also runs the full game in the editor (to test scripts): start the steps with
 `["allowext"]` (answers the extension prompt), `["flag"]`, then instead of clicking New Game
-(mouse clicks do not reach the stage there) broadcast `dev start`, wait 3 s and use the dev
-jumps below. Keys go through `["key", "ArrowRight", true]` / `false`.
+(page clicks do not reach the stage there) broadcast `dev start`, wait 3 s and use the dev
+jumps below. Keys go through `["key", "ArrowRight", true]` / `false`; clicks through
+`["vmclick", x, y]` in stage coordinates (sent straight to the VM's mouse).
 
 ## Dev jumps
 

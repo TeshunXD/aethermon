@@ -24,8 +24,9 @@ class Mat:
 
 
 class Sprite:
-    def __init__(self):
-        self.part = [[-1] * GW for _ in range(GH)]      # part index per pixel
+    def __init__(self, w=GW, h=GH):
+        self.w, self.h = w, h                           # grid size (creatures use the default)
+        self.part = [[-1] * w for _ in range(h)]        # part index per pixel
         self.parts = []                                 # (mat, line, shade_depth)
         self.over = {}                                  # (x, y) -> colour, painted after shading
 
@@ -37,19 +38,19 @@ class Sprite:
         return len(self.parts) - 1
 
     def _blit(self, idx, mask):
-        for y in range(GH):
-            for x in range(GW):
+        for y in range(self.h):
+            for x in range(self.w):
                 if mask.getpixel((x, y)):
                     self.part[y][x] = idx
 
     def poly(self, pts, mat, line=False, depth=None):
         """Filled polygon in art-pixel coordinates."""
-        m = Image.new('1', (GW, GH))
+        m = Image.new('1', (self.w, self.h))
         ImageDraw.Draw(m).polygon(pts, fill=1)
         self._blit(self._new(mat, line, depth, m), m)
 
     def oval(self, x0, y0, x1, y1, mat, line=False, depth=None):
-        m = Image.new('1', (GW, GH))
+        m = Image.new('1', (self.w, self.h))
         ImageDraw.Draw(m).ellipse((x0, y0, x1, y1), fill=1)
         self._blit(self._new(mat, line, depth, m), m)
 
@@ -65,7 +66,7 @@ class Sprite:
                     self.px(x0 + dx, y0 + dy, key[ch])
 
     def render(self):
-        P = self.part
+        P, GW, GH = self.part, self.w, self.h
         inside = lambda x, y: 0 <= x < GW and 0 <= y < GH and P[y][x] >= 0
         im = Image.new('RGBA', (GW, GH), (0, 0, 0, 0))
         for y in range(GH):
@@ -98,8 +99,7 @@ class Sprite:
         return out
 
     def image(self, scale=SCALE):
-        a = self.render()
-        return a.resize((GW * scale, GH * scale), Image.NEAREST)
+        return self.render().resize((self.w * scale, self.h * scale), Image.NEAREST)
 
 
 def hex_rgba(h):

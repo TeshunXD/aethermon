@@ -124,8 +124,17 @@ edges are blurred by 1 to 2 screen px. The measurements below allow for that blu
 
 ## Our battle screen (tools/ui_art.py, layout in build.py)
 Same genre layout as the refs, drawn our own way:
-- **Enemy panel top right, player panel at the left** just above the player's creature. The
-  panels, bars and level badges keep their existing art and only move (`PANEL_E`, `PANEL_P`).
+- **Enemy panel top right, player panel at the left** just above the player's creature
+  (`PANEL_E`, `PANEL_P`). Like the refs: a dark slate panel (`#3a3f4e`, lighter top half, dark
+  `#1c1f28` edge) with a slanted right end, a stripe in the creature's colour, the name in white
+  Poppins Bold, small grey `HP` / lilac `EN` tags, and `Lv.N` in white at the top right.
+- **Bars:** dark track with a 1-unit dark rim, rounded fill with a light top edge. HP is green
+  `#4fd66a`, yellow below 25% and red below 12.5% (same bands as before); energy is `#a66ef0`.
+- **Items list:** three hexagon buttons like the command menu (Small Meds green, Capture Disc
+  blue, Cancel slate), on the rows the Director's hit boxes and item counts already use.
+- **Trainers** (`tools/trainers.py`): the overworld designs redrawn as pixel art with the
+  creature renderer (64 x 64 grid, about 2.4 stage px per art px), standing on the platforms
+  (`TRAINER_E`, `TRAINER_P`); the player is seen from behind.
 - **Player creature:** its back view, 4 stage px per art px, at (-165, -150) so the bottom edge
   cuts it off (`MON_P`). Attack effects that start or land on it move with it.
 - **Command menu bottom right** (`MENU_X`, `MENU_Y`): four elongated hexagons in a honeycomb,

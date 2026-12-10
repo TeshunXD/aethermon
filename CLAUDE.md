@@ -18,7 +18,8 @@ replaces its tile engine with the Aether Engine and regenerates the art:
 5. `tests/engine_test.js`: frame-rate independence and wall collision.
 
 Creature art: `tools/creatures.py`, pixel art drawn in code (`tools/pixel.py`), with back views for the
-player side. Battle menu and starter cards: `tools/ui_art.py`. Both follow `docs/STYLE_FROM_REFS.md`,
+player side. Battle UI (menus, panels, bars, Items list) and starter cards:
+`tools/ui_art.py`; battle trainers: `tools/trainers.py`. Both follow `docs/STYLE_FROM_REFS.md`,
 which is taken from the screenshots in `refs/`.
 
 ## Engine contract (`engine/aether_engine.js`, extension id `aether`)
