@@ -18,6 +18,7 @@ replaces its tile engine with the Aether Engine and regenerates the art:
    integrity, writes the `.sb3`.
 5. `tests/engine_test.js`: frame-rate independence and wall collision.
 
+Roriawatch, HUD strip, dialogs and the text glyphs: `tools/watch_art.py` (`docs/STYLE.md`, Roriawatch section).
 Creature art: `tools/creatures.py`, pixel art drawn in code (`tools/pixel.py`), with back views for the
 player side. Battle UI (menus, panels, bars, Items list) and starter cards:
 `tools/ui_art.py`; battle trainers: `tools/trainers.py`. Both follow `docs/STYLE_FROM_REFS.md`,

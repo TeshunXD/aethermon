@@ -209,3 +209,60 @@ with blur, two-dot eyes, blush, dithering.
 - **Contrast under the night tint**: the story's `NightTint` darkens the screen by 20%. A canopy's
   outer colour must differ from the ground under it by at least one ramp step plus its outline
   (a moss pine on grass read as a hole in the canopy).
+
+## Roriawatch, HUD and dialogs (refs: `refs/menu_*`)
+
+The refs (`menu_party.jpg`, `menu_bag.jpg`, `menu_trainer_card.jpg`, `menu_side_strip_1.jpg`,
+`menu_side_strip_2.jpg`, `menu_index_grid.webp`) give the **layout and colour coding**; Part 1
+gives the drawing rules (flat palette fills, hard edges, no gradients, gloss or text outlines).
+Where the two disagree, Part 1 wins. Owner: `tools/watch_art.py`.
+
+### Taken from the refs
+- **One colour per screen** (party ref blue, bag ref gold, index ref red): the window body and the
+  active tab take the screen's colour; Aethermon = sky, Items = amber, Settings = night with an
+  orchid tab, the Roria ID = white card with a coral header (the trainer card's layout).
+- **Thick dark frame**: every window, card and tile has an **ink border of 4 costume px** (2 stage
+  px); windows round their corners 12 px, cards and tiles 8 px.
+- **Party cards** (party ref): creature icon at the left edge, name large, an `HP` chip in ink then
+  the bar, `Lv.` and HP numbers on the line under it.
+- **Bag** (bag ref): team list on the left as dark rows (icon + name), items as a **3-column grid
+  of tiles** (icon centred in the upper half, name under it, `xN` count top right), a dark
+  description box under the grid, the action button in its bottom-right corner.
+- **ID card** (trainer card ref): title on a header band at the left, the player's name on the
+  same band at the right, label rows on the left with the value right-aligned, a row of 8 square
+  medal slots along the bottom.
+- **Side MENU strip** (both side-strip refs): a vertical strip on the **left edge**, mid-height,
+  with a narrow tab reading `MENU` from top to bottom on its right side, and one **square icon
+  button per screen** with its label under it.
+
+### Measurable rules
+| Element | Fill | Edge / border | Text |
+|---|---|---|---|
+| Window | screen colour | 4 px ink, 12 px corners | |
+| Header strip | slate | | `RORIAWATCH` Russo One 30 px sun |
+| Tab, inactive | iron | 4 px slate bottom edge | Russo One 26 px white |
+| Tab, active | screen colour (sky, sun, orchid) | 4 px bottom edge one ramp step down | ink on sky and sun, white on orchid |
+| Tab, locked | slate | 4 px ink bottom edge | foam, plus a lock icon |
+| Close | red | 4 px maroon bottom edge | Russo One 26 px white |
+| Party card | cobalt | 4 px ink border | white (script text) |
+| Empty slot | cobalt | 4 px ink border | `Empty` Saira Bold 22 px silver |
+| Item tile | mint | 4 px ink border, 4 px foam bottom edge | ink (script text) |
+| Team row / selected row | iron / iron with a 4 px white border | 4 px ink border | white |
+| Dense-text panels (summary, settings rows, description box) | ink body, slate rows | 4 px ink border | white; labels Saira Bold 24 px |
+| Action button (Use) | grass | 4 px moss bottom edge | Russo One 26 px white |
+| HP bar | lime > 50%, sun 20-50%, coral < 20% | track slate, 2 px ink frame | `HP` chip: ink, Saira Bold 18 px white |
+| Energy bar | orchid | track slate, 2 px ink frame | |
+| Slider | amber fill, slate track 12 px tall | knob: white 44 x 30 px, ink border, value Saira Bold 18 px ink | |
+| Speed pills | iron, selected amber | 4 px bottom edge | Saira Bold 20 px, white / ink when selected |
+| Dialog box | cream | 4 px ink border, 12 px corners | ink (script text); the more-arrow coral |
+
+- **Icons** (items, HUD, settings rows) are pixel art: drawn on an art grid and scaled **4x**
+  (1 art px = 2 stage px), lit from the upper left, 1 art px outline in the darkest colour of each
+  material's ramp (Part 1). Item icons 24 x 24 art px, HUD icons 16 x 16, row icons 10 x 10.
+- **Capture Disc** is a disc seen from above at 3/4 (cobalt top, sky lit edge, a sun rune in the
+  centre, iron rim): never a ball split in two halves.
+- **Disabled is drawn only where it is meant**: locked tabs and HUD buttons before the first battle
+  (slate fill, foam label, lock icon) and `Empty` party slots. Nothing else is dimmed.
+- **Runtime text** (names, numbers, descriptions, dialogue) uses the `Font` sprite's glyphs:
+  Saira Bold, em 32 costume px at 100% (16 stage px), ink (`TxtBr` 100 turns it white). The
+  scripts draw it at 58% or more, so it never falls under 9 stage px.

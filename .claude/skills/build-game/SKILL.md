@@ -18,6 +18,7 @@ change the generator that owns the thing and rebuild.
 | Main menu art | `tools/menu_art.py` | `python3 tools/menu_art.py art_menu && python3 build.py` |
 | Creature art | `tools/creatures.py` (see the draw-creature skill) | `python3 build.py` |
 | Battle menus, info panels, HP/EN bars, level text, Items list, starter cards | `tools/ui_art.py` | `python3 build.py` |
+| Roriawatch (party, items, settings, summary), watch boot/ID screens, HUD MENU strip, dialog boxes, call card, objective, title cards, item icons, the Font glyphs (Saira Bold + `FontW`) | `tools/watch_art.py`; HUD hit tests in `patch_hud` (`build.py`) | `python3 build.py` |
 | Battle trainers (Mom, T1-T3, player) | `tools/trainers.py` | `python3 build.py` |
 | Battle layout (panels, menu, player creature, trainers, hit boxes) | the constants above `patch_battle_layout` in `build.py` | `python3 build.py` |
 | Game scripts (Director, Player, UI sprites) | a patch function in `build.py`, using `tools/sb.py` | `python3 build.py` |

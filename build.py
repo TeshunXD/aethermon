@@ -225,6 +225,90 @@ def install_world_art(p):
                                   (c['rotationCenterX'] / 2, c['rotationCenterY'] / 2))
 
 
+def install_watch_art(p):
+    """Roriawatch, HUD, dialog and runtime-text art (tools/watch_art.py): same costume names; HudBar is now the
+    left MENU strip (new size and centre), and the Font glyphs are Saira Bold with matching FontW advances."""
+    import watch_art
+    for target, name, image, centre in watch_art.all_costumes(watch_art.player_image(p.zip.filename)):
+        cs = p.target(target)['costumes']
+        i = next(k for k, c in enumerate(cs) if c['name'] == name)
+        cs[i] = image_asset(p, image, name, 'png', watch_art.RES, centre)
+    font = p.target('Font')
+    glyphs = watch_art.glyphs()
+    widths = []
+    for ch, (image, advance) in glyphs.items():
+        cs = font['costumes']
+        i = next(k for k, c in enumerate(cs) if c['name'] == ch)
+        cs[i] = image_asset(p, image, ch, 'png', watch_art.RES, (3, watch_art.GLYPH_H // 2))
+        widths.append(advance)
+    (lid, lst), = [(k, v) for k, v in font['lists'].items() if v[0] == 'FontW']
+    assert len(lst[1]) == len(widths) == 87
+    lst[1] = widths
+
+
+def patch_hud(p):
+    """Move the HUD hit tests from the old top-right buttons to the left MENU strip (watch_art.hud_hit)."""
+    import watch_art
+
+    def lit(b, key):
+        v = b['inputs'].get(key)
+        if not v:
+            return None
+        x = v[1] if isinstance(v[1], list) else (v[2] if len(v) > 2 else None)
+        return x[1] if isinstance(x, list) and len(x) > 1 else None
+
+    def child_op(B, b, key):
+        v = b['inputs'].get(key)
+        return B[v[1]]['opcode'] if v and isinstance(v[1], str) and v[1] in B else None
+
+    def parent_slot(B, bid):
+        par = B[bid]['parent']
+        key = next(k for k, v in B[par]['inputs'].items() if len(v) > 1 and v[1] == bid)
+        return par, key
+
+    def inside(i):
+        x0, x1, y0, y1 = watch_art.hud_hit(i)
+        return Op('operator_and', OPERAND1=Op('operator_and', OPERAND1=Op('operator_gt', OPERAND1=Op('sensing_mousex'), OPERAND2=x0),
+                                                   OPERAND2=Op('operator_lt', OPERAND1=Op('sensing_mousex'), OPERAND2=x1)),
+                  OPERAND2=Op('operator_and', OPERAND1=Op('operator_gt', OPERAND1=Op('sensing_mousey'), OPERAND2=y0),
+                              OPERAND2=Op('operator_lt', OPERAND1=Op('sensing_mousey'), OPERAND2=y1)))
+
+    on_strip = lambda: Op('operator_lt', OPERAND1=Op('sensing_mousex'), OPERAND2=watch_art.HUD_STRIP_RIGHT + 14)  # noqa: E731
+    old_x = {'185': 1, '232': 2, '279': 3, '166': 1, '213': 2, '260': 3}
+    for name in ('HudBar', 'Director'):
+        s = Script(p, p.target(name))
+        B = s.B
+        for bid in list(B):
+            b = B.get(bid)
+            if not isinstance(b, dict):
+                continue
+            # 'mouse y > 196' (is the pointer on the old button row?)
+            if b['opcode'] == 'operator_gt' and lit(b, 'OPERAND2') == '196' and child_op(B, b, 'OPERAND1') == 'sensing_mousey':
+                par, key = parent_slot(B, bid)
+                s.set_input(par, key, on_strip(), boolean=True)
+        for bid in list(B):
+            b = B.get(bid)
+            if not isinstance(b, dict):
+                continue
+            # HudBar: abs(mouse x - 185) < 19  ->  inside button 1 (the lt block that holds the abs)
+            if name == 'HudBar' and b['opcode'] == 'operator_subtract' and lit(b, 'NUM2') in ('185', '232', '279'):
+                lt = B[B[bid]['parent']]['parent']
+                assert B[lt]['opcode'] == 'operator_lt'
+                par, key = parent_slot(B, lt)
+                s.set_input(par, key, inside(old_x[lit(b, 'NUM2')]), boolean=True)
+            # Director: mouse x > 166 and mouse x < 204  ->  inside button 1
+            if name == 'Director' and b['opcode'] == 'operator_gt' and lit(b, 'OPERAND2') in ('166', '213', '260') \
+                    and child_op(B, b, 'OPERAND1') == 'sensing_mousex':
+                both = B[bid]['parent']
+                assert B[both]['opcode'] == 'operator_and'
+                par, key = parent_slot(B, both)
+                s.set_input(par, key, inside(old_x[lit(b, 'OPERAND2')]), boolean=True)
+    s = Script(p, p.target('HudBar'))
+    g = next(b for b, v in s.B.items() if isinstance(v, dict) and v['opcode'] == 'motion_gotoxy')
+    s.set_input(g, 'X', watch_art.HUD_X)
+    s.set_input(g, 'Y', watch_art.HUD_Y)
+
+
 MONS = ['cindrel', 'dripling', 'sproutle', 'zaprat', 'dusklet', 'glimmo', 'frostle',      # icon numbers 1-7 (starters)
         'bramblor', 'pipsqueet', 'grubbit', 'mothmallow']                              # 8-11 (wild)
 
@@ -560,6 +644,8 @@ def main(src, out):
     install_world_art(p)
     install_creature_art(p)
     install_ui_art(p)
+    install_watch_art(p)
+    patch_hud(p)
     patch_battle_layout(p)
     rebuild_menu(p)
     add_menu_fx(p)
