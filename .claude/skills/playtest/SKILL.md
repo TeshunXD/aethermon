@@ -43,6 +43,11 @@ NODE_PATH=$(npm root -g) node harness/editor/drive.js /tmp/steps.json shots/cind
 `battle` shoots the command menu and the move menu, `yard` the starter card, `icons` the
 Roriawatch party icons. This checks placement and art only; scripts do not run.
 
+drive.js also runs the full game in the editor (to test scripts): start the steps with
+`["allowext"]` (answers the extension prompt), `["flag"]`, then instead of clicking New Game
+(mouse clicks do not reach the stage there) broadcast `dev start`, wait 3 s and use the dev
+jumps below. Keys go through `["key", "ArrowRight", true]` / `false`.
+
 ## Dev jumps
 
 Set stage variable `DevGo`, then broadcast `dev jump`:
