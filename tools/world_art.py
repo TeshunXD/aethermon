@@ -185,7 +185,7 @@ def visible_at(visible, x, y):
 
 
 # ---------------------------------------------------------------- the town's layout, read from the original picture
-GRASS, DIRT, ASPH, DASH, WATER, FALL, CLIFF, PLAZA, PATH, BRIDGE, MEADOW = range(11)
+GRASS, DIRT, ASPH, DASH, WATER, FALL, CLIFF, PLAZA, PATH, BRIDGE, MEADOW, FLOWER = range(12)
 
 
 def town_materials(town_rgb):
@@ -198,14 +198,33 @@ def town_materials(town_rgb):
     lab[(r > 200) & (g > 190) & (b < 175) & (r - b > 40)] = DASH
     lab[(r > 150) & (r > g) & (g > b) & (r - b > 45) & (g > 110)] = DIRT
     lab[(r > 150) & (r - b < 40) & (r - b > 5) & (g > 140) & ~grey] = PATH
-    lab[(r > 190) & (g > 190) & (b > 195) & (abs(r - g) < 12)] = PLAZA
-    lab[(b > 150) & (b > r + 60) & (b > g + 15)] = WATER
+    # the lab plaza: big light-grey/blue-grey paving (thin white outlines and kerbs are not plaza)
+    pale = (r > 165) & (abs(r - g) < 18) & (b >= r - 4) & (b - r < 34)
+    lab[ndimage.binary_opening(pale, structure=np.ones((11, 11)))] = PLAZA
+    water = (b > 150) & (b > r + 60) & (b > g + 15)
+    # small blue specks are the flower bed under the lab sign, not water
+    cc, n = ndimage.label(water)
+    size = ndimage.sum(water, cc, range(1, n + 1))
+    specks = np.isin(cc, 1 + np.where(size < 400)[0]) & water
+    lab[water & ~specks] = WATER
+    lab[ndimage.binary_dilation(specks, structure=np.ones((3, 3))) & (lab == GRASS)] = FLOWER
     lab[(b > 200) & (r > 150) & (b >= g) & (g > r)] = FALL
     brown = (r > g + 12) & (g > b) & (r < 165) & (r > 70)
     # cliffs are the big brown areas; thin brown things (fences, posts) are not
     big = ndimage.binary_opening(brown, structure=np.ones((9, 9)))
     lab[ndimage.binary_dilation(big, structure=np.ones((5, 5))) & brown] = CLIFF
     lab[ndimage.binary_closing(lab == CLIFF, structure=np.ones((7, 7)))] = CLIFF
+    # the dig-site sand bowl: its shaded half is as brown as the cliff, so take back everything
+    # brown inside the filled outline of the lit sand
+    sand = ndimage.binary_opening(lab == DIRT, structure=np.ones((5, 5)))
+    cc, n = ndimage.label(sand)
+    low = [k + 1 for k in range(n) if np.where(cc == k + 1)[0].mean() > r.shape[0] * 0.75]
+    if low:
+        bowl = cc == max(low, key=lambda k: (cc == k).sum())
+        hull = ndimage.binary_fill_holes(ndimage.binary_closing(bowl, structure=np.ones((31, 31))))
+        lab[hull & ((lab == CLIFF) | brown)] = DIRT
+    # grass shut inside the cliff is the original's sign box and cave glow: cliff face there
+    lab[ndimage.binary_fill_holes(lab == CLIFF) & (lab == GRASS)] = CLIFF
     return lab
 
 
@@ -365,6 +384,12 @@ def render_ground(lab, rng):
     F[pl] = IDX['silver']
     F[pl & (((xs % 8) == 0) | ((ys % 8) == 0))] = IDX['stone']
     F[edge_in(pv | pl)] = IDX['stone']
+    # flower bed: grass with sky/cobalt blooms on a 3 px lattice
+    fl = lab == FLOWER
+    F[fl] = IDX['grass']
+    bloom = fl & ((xs + (ys // 2) * 2) % 3 == 0) & (ys % 2 == 0)
+    F[bloom] = IDX['sky']
+    F[np.roll(bloom, -1, 0) & fl] = IDX['cobalt']
 
     # water: sea, short lagoon ripples, a few foam glints, an abyss bank line
     w = lab == WATER
@@ -459,9 +484,12 @@ def house_sprite(w, h, walls, door_x, door_south, rng):
     d.rectangle([cx, 1, cx + 5, ridge - 1], fill=IDX['red'])
     d.rectangle([cx, 1, cx + 5, 2], fill=IDX['coral'])
     d.rectangle([cx + 1, 3, cx + 4, 3], fill=IDX['maroon'])
-    if not door_south:                                                            # porch roof over a back door
-        d.rectangle([door_x - 6, 0, door_x + 6, 3], fill=IDX['stone'])
-        d.line([(door_x - 6, 3), (door_x + 6, 3)], fill=IDX['white'])
+    if not door_south:                       # the door is on the far (north) wall: a striped awning over it
+        d.rectangle([door_x - 6, 0, door_x + 6, 4], fill=IDX['white'])
+        for x in range(door_x - 6, door_x + 7, 4):
+            d.rectangle([x, 0, x + 1, 4], fill=IDX[base])
+        for x in range(door_x - 6, door_x + 7, 2):
+            d.point((x, 5), fill=IDX[dark])
     return s.outline('ink')
 
 
@@ -506,14 +534,15 @@ def lab_sprite(w, h, door_x):
 
 
 def sign_sprite(text, wood=True):
-    tw = text_width(text)
-    w, h = tw + 6, 9
+    lines = text.split('\n')
+    w, h = max(map(text_width, lines)) + 6, 3 + 6 * len(lines)
     s = Sprite(w, h + 4)
     face, dark = ('tan', 'wood') if wood else ('slate', 'ink')
     s.d.rectangle([w // 2 - 1, h - 1, w // 2, h + 3], fill=IDX['wood' if wood else 'iron'])
     s.d.rectangle([0, 0, w - 1, h - 1], fill=IDX[face])
     s.d.line([(0, h - 1), (w - 1, h - 1)], fill=IDX[dark])
-    draw_text(s.d, 3, 2, text, 'cream' if wood else 'white')
+    for k, line in enumerate(lines):
+        draw_text(s.d, (w - text_width(line)) // 2, 2 + 6 * k, line, 'cream' if wood else 'white')
     return s.outline('soot' if wood else 'ink')
 
 
@@ -641,6 +670,7 @@ def paint(base_sb3):
     yy = np.clip(((np.arange(ay0, ay1) * G + 1) - MY0), 0, 999)
     xx = np.clip(((np.arange(ax0, AW) * G + 1) - MX0), 0, 1599)
     lab[ay0:ay1, ax0:] = tl[yy][:, xx]
+    lab[lab == PATH] = GRASS                 # house paths are drawn as straight strips with the houses
     # west of the bridge the town's dirt road is Route 1's road: draw it with the route's band so there is no step
     bx0, by0, bx1, by1 = bridge_box(town_rgb)
     west = lab[:, ax0:(MX0 + bx0) // G + 1]
@@ -757,6 +787,21 @@ def paint(base_sb3):
         sh = Image.new('L', (w + 3, h + 3), 0)
         ImageDraw.Draw(sh).rectangle([3, 3, w + 2, h + 2], fill=255)
         shade_under(floor, sh, ax, ay)
+        if not south:                        # stone step and doormat where the path meets the back door
+            dx = ax + (door_tx - x0) // G
+            st = Sprite(11, 6)
+            st.d.rectangle([0, 0, 10, 5], fill=IDX['silver'])
+            st.d.line([(0, 2), (10, 2)], fill=IDX['stone'])
+            st.d.rectangle([3, 3, 7, 5], fill=IDX['red'])
+            stamp(floor, st.outline('ink').a(), dx - 6, ay - 6)
+        # a straight flagstone path from the door to the gate
+        rows = np.where(band.any(1))[0]
+        gate_ty = (y1 + rows.max()) if south and len(rows) else (y0 - 30 + rows.min()) if len(rows) else y0 - 20
+        py0, py1 = sorted(((MY0 + gate_ty) // G, ay + h if south else ay))
+        dx = ax + (door_tx - x0) // G
+        floor[py0:py1, dx - 3:dx + 3] = IDX['silver']
+        floor[py0:py1, dx - 3] = floor[py0:py1, dx + 2] = IDX['stone']
+        floor[py0:py1:3, dx - 3:dx + 3] = IDX['stone']
         stamp(floor, hs, ax, ay)
         # flower bed and two shrubs along the front, a mailbox by the gate
         fy0 = ay + h + 1 if south else ay - 4
@@ -766,7 +811,7 @@ def paint(base_sb3):
         mb = Sprite(4, 7)
         mb.d.rectangle([1, 3, 2, 6], fill=IDX['wood'])
         mb.d.rectangle([0, 0, 3, 3], fill=IDX[('red', 'cobalt', 'sun', 'plum', 'coral', 'orchid')[k]])
-        stamp(floor, mb.outline('ink').a(), ax + (door_tx - x0) // G + 7, fy0 + (6 if south else -6))
+        stamp(floor, mb.outline('ink').a(), ax + (door_tx - x0) // G + 6, (MY0 + gate_ty) // G - (7 if south else 0))
 
     # the lab, its dish, the sign; the satellite dish is the round piece east of the lab
     lab_p = max(pieces[1:], key=lambda p: (p[2] - p[0]) * (p[3] - p[1]) if p[2] - p[0] < 400 else 0)
@@ -839,7 +884,11 @@ def paint(base_sb3):
                 s.d.rectangle([x, 0, x + 1, bh // G - 1], fill=IDX['wood'])
             stamp(floor, s.outline('soot').a(), ax, ay)
     # dig site lamps and the cave mouth (positions from the original town picture)
-    for (tx, ty) in ((780, 852), (967, 857), (811, 927), (910, 927)):
+    # lamp posts: the collision dots with no canopy over them (kerb lamps, lab door, dig mound), and the
+    # two by the cave, which have no collision dot
+    lamps = [((x0 + x1) // 2, (y0 + y1) // 2) for (x0, y0, x1, y1, i) in pieces if (x1 - x0) * (y1 - y0) < 200
+             and town_roof[(y0 + y1) // 2 - 15:(y0 + y1) // 2 + 15, (x0 + x1) // 2 - 15:(x0 + x1) // 2 + 15, 3].mean() < 50]
+    for (tx, ty) in lamps + [(811, 927), (910, 927)]:
         ax, ay = art(tx, ty)
         stamp(floor, lamp().a(), ax - 3, ay - 10)
     ax, ay = art(826, 915)
@@ -851,9 +900,9 @@ def paint(base_sb3):
     cave.d.rounded_rectangle([11, 13, 24, 27], radius=4, fill=IDX['sky'])
     cave.d.line([(13, 15), (18, 15)], fill=IDX['mint'])
     stamp(floor, cave.outline('ink').a(), ax, ay)
-    s = sign_sprite('MITIS DIG SITE', wood=False)
-    ax, ay = art(724, 940)
-    stamp(floor, s.a(), ax, ay)
+    s = sign_sprite('MITIS\nDIG SITE', wood=False)
+    ax, ay = art(766, 940)                  # centred in the gap west of the cave, as in the original
+    stamp(floor, s.a(), ax - s.im.width // 2, ay)
 
     # ------------------------------------------------ trees: Route 1 (fixed positions) and the town's (its trunk dots)
     visible = sight_mask(Image.eval(town_coll, lambda v: 255 - v))
@@ -872,8 +921,10 @@ def paint(base_sb3):
     dots = [(x0, y0, x1, y1) for (x0, y0, x1, y1, i) in pieces if (x1 - x0) * (y1 - y0) < 200]
     for (x0, y0, x1, y1) in dots:
         tx, ty = (x0 + x1) / 2, (y0 + y1) / 2
+        if town_roof[int(ty) - 15:int(ty) + 15, int(tx) - 15:int(tx) + 15, 3].mean() < 50:
+            continue                         # no canopy over it in the original: a lamp post, drawn with the props
         rgb = town_roof[int(ty), int(tx), :3].astype(int)
-        size = {5: 15, 7: 20, 11: 25}.get(x1 - x0, 18)
+        size = {5: 11, 7: 15, 11: 19}.get(x1 - x0, 14)        # canopy as wide as the original's
         if rgb[0] > rgb[1] + 40:
             kind = 'red' if rgb[1] < 120 else 'gold'
         else:

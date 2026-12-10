@@ -196,6 +196,17 @@ with blur, two-dot eyes, blush, dithering.
   shingle rows, white fascia, red chimney), wall in one of sea, cobalt, honey, plum, red, orchid
   with white trim, red-awning windows and a wood door. Lab: cobalt block, glass wall, solar panels.
 - Fences: a 2 px wood rail with a post every 6 px. Signs: wood board, 3 x 5 pixel font in cream.
+- **Placement follows the original town picture**, not just its collision shapes:
+  - a house's door faces its gate. Houses south of the road show their back wall, so the
+    door is marked by a striped awning in the wall colour on the roof edge, plus a stone step.
+  - house paths are straight 6 px flagstone strips from the door to the gate.
+  - a mailbox stands beside the gate.
+  - a collision dot with no canopy over it in the original is a lamp post, not a tree.
+  - town trees keep the original's canopy size, so canopies don't cover the kerbs.
+  - the dig-site sand bowl includes its shaded half (as brown as the cliff), so its props sit on sand.
+  - grass shut inside the cliff is cliff.
+  - signs fit the gap they stand in (two lines when needed).
+- Small blue specks are flower beds (grass with sky/cobalt blooms), never water.
 - Every prop and canopy casts a **hard shadow** offset (+2, +3) art px, made by moving the ground
   colour one step down its ramp. No soft or alpha shadows.
 
