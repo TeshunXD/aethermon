@@ -122,7 +122,31 @@ edges are blurred by 1 to 2 screen px. The measurements below allow for that blu
   command buttons). Its art will be our own, not a copy of this game's button textures, the
   "Pokémon" label or the capture-ball icon.
 
+## Our battle screen (tools/ui_art.py, layout in build.py)
+Same genre layout as the refs, drawn our own way:
+- **Enemy panel top right, player panel at the left** just above the player's creature. The
+  panels, bars and level badges keep their existing art and only move (`PANEL_E`, `PANEL_P`).
+- **Player creature:** its back view, 4 stage px per art px, at (-165, -150) so the bottom edge
+  cuts it off (`MON_P`). Attack effects that start or land on it move with it.
+- **Command menu bottom right** (`MENU_X`, `MENU_Y`): four elongated hexagons in a honeycomb,
+  Fight on top of Run, Items and Aethermon tucked into the gaps at the sides. Flat colours
+  (Fight `#e04a4a`, Items `#e0902c`, Aethermon `#3a78c8`, Run `#2e9a7a`), a light top half and a
+  12% darker bottom half, a dark `#181c2c` outline and a soft drop shadow. No grunge texture.
+  Labels in white Poppins Bold with a dark outline. The highlighted button gets a white border
+  and a lighter fill.
+- **Move menu** in the same place: the four moves in a 2 x 2 grid in the creature's type
+  colour, each with its energy cost in a dark disc, over a row of Wait / Rest (purple) and
+  Cancel (slate). Arrow keys move around the grid; mouse hit boxes come from the same
+  rectangles (`COMMANDS`, `MOVES`), trimmed inside the pointed ends so buttons never overlap.
+- **Starter cards:** rounded card in the type's light colour with a darker rim and an inner
+  white line, type drop icon, name (Poppins Bold), type badge, description (Montserrat 500),
+  the four moves as chips, and a white Choose button.
+
 ## Questions (gaps the refs can't answer)
+Answered: 1 yes (approved); 2 back views for the seven starters (the wild ones are never on
+the player side); 3 whole-number 8x costumes, shown at 2.5 (enemy) and 4 (player) stage px;
+4 only the battle screen and starter cards changed.
+
 1. **Cindrel has no reference of its own.** Should I draw it from its current design (a
    fire fox kit: ember-tipped brush tail, flame tuft, cinder spots) in this pixel style,
    using Eevee and Poochyena as the closest style references?

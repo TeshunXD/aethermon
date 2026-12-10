@@ -17,6 +17,8 @@ change the generator that owns the thing and rebuild.
 | Walls / collision shapes | the mask in `world_art.py` (or `geometry.py` for tracing) | full `./build.sh` |
 | Main menu art | `tools/menu_art.py` | `python3 tools/menu_art.py art_menu && python3 build.py` |
 | Creature art | `tools/creatures.py` (see the draw-creature skill) | `python3 build.py` |
+| Battle menu, starter cards (text, moves) | `tools/ui_art.py` | `python3 build.py` |
+| Battle layout (panels, menu, player creature, hit boxes) | the constants above `patch_battle_layout` in `build.py` | `python3 build.py` |
 | Game scripts (Director, Player, UI sprites) | a patch function in `build.py`, using `tools/sb.py` | `python3 build.py` |
 
 `./build.sh` runs every stage in order (about 25 s) and ends with the engine tests.

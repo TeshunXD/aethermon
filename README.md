@@ -2,12 +2,11 @@
 
 A creature-taming RPG for [TurboWarp](https://turbowarp.org), built from code: a custom
 physics/camera engine as a TurboWarp extension, plus a generated world, main menu and
-hand-drawn vector creatures.
+pixel-art creatures, all drawn in code.
 
 ## Build
 
-Requirements: Python 3.10+ with `pillow numpy opencv-python`, Node 18+, and `rsvg-convert`
-(`brew install librsvg` / `apt install librsvg2-bin`).
+Requirements: Python 3.10+ with `pillow numpy scipy opencv-python`, and Node 18+.
 
 ```
 ./build.sh                      # -> out/AETHERMON.sb3

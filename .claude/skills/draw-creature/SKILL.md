@@ -1,36 +1,45 @@
 ---
 name: draw-creature
-description: Use when adding a new Aethermon, redesigning one, or adding a pose (sleep, attack) - all creature art is hand-built SVG in tools/creatures.py, no AI image generation.
+description: Use when adding a new Aethermon, redesigning one, or adding a pose (sleep, back view) - all creature art is pixel art drawn in code in tools/creatures.py (renderer tools/pixel.py), no AI image generation.
 ---
 
 # Drawing an Aethermon
 
-Every creature is a Python function in `tools/creatures.py` that writes SVG shapes.
-`python3 tools/creatures.py art_mons` renders all of them (SVG + PNG) for review.
+The spec is `docs/STYLE_FROM_REFS.md` (taken from the screenshots in `refs/`). Read it first.
+Every creature is a Python function in `tools/creatures.py` that places shapes on a
+`pixel.Sprite`; `tools/pixel.py` turns them into pixel art.
+`python3 tools/creatures.py <out_dir>` writes every creature, pose and back view at 8x for review.
 
-## Style rules (keep every creature consistent)
+## The grid and the renderer
 
-- Canvas 400 x 440, feet on `GROUND` (y = 400), facing **left** in three-quarter view.
-  The player-side battle sprite is mirrored automatically.
-- Light from the upper left. Use `shape(svg, d, base, shade, light=...)`: it fills the
-  shade colour, then the base colour shifted up-left and clipped, which gives the cel shadow
-  on the lower right. One outline colour and weight (`OUTLINE`, `LINE`) for everything.
-- Draw back to front: far limbs/wings/ears in the shade colour, then the tail, near legs
-  (`leg()` before the body so the body's outline covers the leg tops), body, belly, head,
-  near ear, face.
-- Build anatomy from a real animal (fox, axolotl, jerboa...), not a shared bean template:
-  each creature needs its own silhouette, readable as a black shape at 60 px.
-- Eyes come from `eye()` with per-species iris colour, pupil (`round`/`slit`/`none`),
-  tilt and lid. Every creature takes `sleep=False` and uses `closed=True` eyes when asleep.
-- Type is shown through one strong feature (flame tuft, gill fronds, leaf sprout, bolt
-  tail...), not by recolouring.
+- Art grid 50 x 55 (`pixel.GW`, `GH`), feet on row `GROUND` (50), facing **left** in
+  three-quarter view. `build.py` scales it 8x (nearest neighbour) to the 400 x 440 costumes,
+  so one art pixel is 2.5 stage px on the enemy side (62%) and 4 on the player side.
+- `s.poly(pts, mat)` and `s.oval(...)` add parts back to front. Each part gets one hard shade
+  step on its lower right (`depth`, default 30% of its smaller side), and a 1 px outline in
+  its own material's outline colour where it meets the background or a different material.
+  `line=True` also draws the inner line where it overlaps earlier parts.
+- A material is `Mat(base, shade, deep, outline)`: hue-shifted, never pure black or grey.
+  Far limbs use a one-step-darker material (`FURF`, `AQUAF`...).
+- `s.px` / `s.pattern` draw single pixels on top: eyes, mouths, catchlights.
+  Eyes are 4-6 art px with one catchlight (`eyes()`, `shut()` for sleep). No blush, no gloss.
+
+## Rules
+
+- Build anatomy from a real animal (fox, axolotl, jerboa...): each creature needs its own
+  silhouette, readable as a black shape at icon size.
+- Type shows through one strong feature (flame tuft, gill fronds, leaf sprout, bolt tail...).
+- Every creature takes `sleep=False`. Starters (the player can own them) also need a back view
+  `<name>_back()` in `BACKS`: seen from behind, drawn down to row 54 so the bottom of the
+  stage cuts it off, like the player's creature in the refs.
 
 ## Adding a creature
 
-1. Write `def name(svg, sleep=False)` and add it to `CREATURES`.
-2. Render, then look at it next to the others on a contact sheet and at 60 px. Zoom into
-   joints (leg tops, paws, where the head meets the body) for stray outlines or fills.
-3. In `build.py`, add it to `MONS` (its position is its icon number `mon<k>`/`big<k>`),
-   and make sure the battle sprites (`BMonE`/`BMonP`) and `Starters` have a costume of
-   that name in `base.sb3`. `install_creature_art` only replaces existing costumes.
-4. Rebuild and run the playtest skill (yard, battle and Roriawatch screens).
+1. Write `def name(sleep=False)` and add it to `PIXEL` (and a back view to `BACKS` if the
+   player can own it).
+2. Render, then look at it on a contact sheet next to the others, at 3x zoom and at icon size.
+   Check joints (leg tops, where the head meets the body) for stray outlines.
+3. In `build.py`, add it to `MONS` (its position is its icon number `mon<k>`/`big<k>`), and make
+   sure `BMonE` / `BMonP` / `Starters` have a costume of that name in `base.sb3`:
+   `install_creature_art` only replaces existing costumes.
+4. Rebuild and preview it in the TurboWarp editor (playtest skill, "Editor preview").

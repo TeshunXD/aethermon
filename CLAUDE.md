@@ -17,7 +17,9 @@ replaces its tile engine with the Aether Engine and regenerates the art:
    integrity, writes the `.sb3`.
 5. `tests/engine_test.js`: frame-rate independence and wall collision.
 
-Creature art: `tools/creatures.py`, hand-built SVG, rendered and swapped in by `build.py`.
+Creature art: `tools/creatures.py`, pixel art drawn in code (`tools/pixel.py`), with back views for the
+player side. Battle menu and starter cards: `tools/ui_art.py`. Both follow `docs/STYLE_FROM_REFS.md`,
+which is taken from the screenshots in `refs/`.
 
 ## Engine contract (`engine/aether_engine.js`, extension id `aether`)
 
@@ -46,7 +48,8 @@ Creature art: `tools/creatures.py`, hand-built SVG, rendered and swapped in by `
 ## Skills (`.claude/skills/`)
 
 - `build-game`: which file owns which part of the game, and how to rebuild.
-- `playtest`: headless TurboWarp runs, dev-jump table, screenshot checks.
+- `playtest`: headless TurboWarp runs, dev-jump table, screenshot checks, and the fast editor
+  preview (`harness/editor/`).
 - `draw-creature`: the creature art style and how to add one.
 - `systematic-debugging`, `verification-before-completion`: vendored from
   [obra/superpowers](https://github.com/obra/superpowers) (MIT, see LICENSE in each folder).

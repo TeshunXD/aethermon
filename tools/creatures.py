@@ -1,147 +1,16 @@
-"""Hand-built SVG art for every Aethermon.
+"""Every Aethermon, drawn as pixel art in code (style: docs/STYLE_FROM_REFS.md, renderer: pixel.py).
 
-Style rules (shared by every creature so they read as one game):
-  * light comes from the upper left; every shape gets a cel shadow on its lower right,
-    made by covering the shadow colour with the base colour shifted toward the light
-    and clipping both to the shape (`Shape`).
-  * one outline colour and weight (OUTLINE, LINE) drawn last, on top of the fills.
-  * creatures stand on the ground line at y = GROUND, facing left in a three-quarter view;
-    the far-side limbs are drawn first in their shade colour.
-  * eyes are built per species (`eye`), never a shared template.
+Each creature is a function that returns a pixel.Sprite on the 50 x 55 art grid, facing left in a
+three-quarter view with its feet on pixel.GROUND. build.py scales the art 8x (nearest neighbour) to the
+400 x 440 costumes. The starters also have a back view (*_back) for the player side of a battle,
+drawn down to the bottom row so the stage edge cuts them off like the refs.
 
-Canvas: 400 x 440 units (rendered at 200 x 220 stage pixels, rotation centre 100,110).
-usage: creatures.py <out_dir>   writes <name>.svg and <name>.png for each creature
+usage: creatures.py <out_dir>   writes <name>.png (8x) for every creature, pose and back view
 """
 import os
-import subprocess
 import sys
 
 from pixel import Sprite, Mat
-
-W, H = 400, 440
-GROUND = 400
-OUTLINE = '#2a1d2f'
-LINE = 6
-LIGHT = (-9, -11)          # where the lit copy of a shape is moved to, leaving the shadow bottom-right
-
-
-class Svg:
-    def __init__(self):
-        self.defs = []
-        self.body = []
-        self.n = 0
-
-    def uid(self, prefix):
-        self.n += 1
-        return f'{prefix}{self.n}'
-
-    def add(self, s):
-        self.body.append(s)
-
-    def text(self):
-        return (f'<svg xmlns="http://www.w3.org/2000/svg" width="{W // 2}" height="{H // 2}" viewBox="0 0 {W} {H}">'
-                f'<defs>{"".join(self.defs)}</defs>{"".join(self.body)}</svg>')
-
-
-def shape(svg, d, base, shade=None, light=None, line=LINE, offset=LIGHT, outline=True, extra=''):
-    """A filled path with cel shading and outline. light: optional highlight path (drawn inside the shape)."""
-    cid = svg.uid('c')
-    svg.defs.append(f'<clipPath id="{cid}"><path d="{d}"/></clipPath>')
-    parts = []
-    if shade:
-        parts.append(f'<path d="{d}" fill="{shade}"/>')
-        parts.append(f'<path d="{d}" fill="{base}" transform="translate({offset[0]} {offset[1]})" clip-path="url(#{cid})"/>')
-    else:
-        parts.append(f'<path d="{d}" fill="{base}"/>')
-    if light:
-        parts.append(f'<g clip-path="url(#{cid})"><path d="{light[0]}" fill="{light[1]}"/></g>')
-    parts.append(extra)
-    if outline:
-        parts.append(f'<path d="{d}" fill="none" stroke="{OUTLINE}" stroke-width="{line}" stroke-linejoin="round" stroke-linecap="round"/>')
-    svg.add(''.join(parts))
-
-
-def stroke(svg, d, color=OUTLINE, width=LINE, cap='round'):
-    svg.add(f'<path d="{d}" fill="none" stroke="{color}" stroke-width="{width}" stroke-linecap="{cap}" stroke-linejoin="round"/>')
-
-
-def fill(svg, d, color, opacity=1):
-    svg.add(f'<path d="{d}" fill="{color}" opacity="{opacity}"/>')
-
-
-def ground_shadow(svg, cx, w, h=22):
-    svg.add(f'<ellipse cx="{cx}" cy="{GROUND + 4}" rx="{w / 2}" ry="{h / 2}" fill="#140c1c" opacity="0.22"/>')
-
-
-def eye(svg, cx, cy, rx, ry, iris, look=(-3, 1), pupil='round', closed=False, tilt=0, lid=0.0, sclera='#ffffff', glow=False):
-    """One eye. pupil: 'round' | 'slit' | 'none'. lid: 0..0.6 of the eye covered from the top (sleepy/fierce).
-    closed: draws a lash curve instead (sleeping)."""
-    g = [f'<g transform="rotate({tilt} {cx} {cy})">']
-    if closed:
-        g.append(f'<path d="M{cx - rx} {cy} Q{cx} {cy + ry * 0.9} {cx + rx} {cy}" fill="none" stroke="{OUTLINE}" stroke-width="{LINE - 1}" stroke-linecap="round"/>')
-        g.append('</g>')
-        svg.add(''.join(g))
-        return
-    cid = svg.uid('e')
-    svg.defs.append(f'<clipPath id="{cid}"><ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}"/></clipPath>')
-    g.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="{sclera}"/>')
-    g.append(f'<g clip-path="url(#{cid})">')
-    ix, iy = cx + look[0], cy + look[1]
-    irx, iry = rx * 0.78, ry * 0.86
-    g.append(f'<ellipse cx="{ix}" cy="{iy}" rx="{irx}" ry="{iry}" fill="{iris}"/>')
-    g.append(f'<ellipse cx="{ix + irx * 0.15}" cy="{iy + iry * 0.35}" rx="{irx * 0.8}" ry="{iry * 0.55}" fill="#ffffff" opacity="0.18"/>')
-    if pupil == 'round':
-        g.append(f'<ellipse cx="{ix}" cy="{iy}" rx="{irx * 0.5}" ry="{iry * 0.55}" fill="{OUTLINE}"/>')
-    elif pupil == 'slit':
-        g.append(f'<ellipse cx="{ix}" cy="{iy}" rx="{irx * 0.2}" ry="{iry * 0.78}" fill="{OUTLINE}"/>')
-    if glow:
-        g.append(f'<ellipse cx="{ix}" cy="{iy}" rx="{irx}" ry="{iry}" fill="#ffffff" opacity="0.25"/>')
-    if lid > 0:
-        g.append(f'<rect x="{cx - rx - 2}" y="{cy - ry - 2}" width="{rx * 2 + 4}" height="{ry * 2 * lid + 2}" fill="{OUTLINE}"/>')
-    g.append('</g>')
-    g.append(f'<ellipse cx="{ix - irx * 0.32}" cy="{iy - iry * 0.38}" rx="{max(2.5, rx * 0.24)}" ry="{max(2.5, ry * 0.2)}" fill="#ffffff"/>')
-    g.append(f'<circle cx="{ix + irx * 0.3}" cy="{iy + iry * 0.3}" r="{max(1.5, rx * 0.1)}" fill="#ffffff"/>')
-    g.append(f'<ellipse cx="{cx}" cy="{cy}" rx="{rx}" ry="{ry}" fill="none" stroke="{OUTLINE}" stroke-width="{LINE - 1.5}"/>')
-    g.append('</g>')
-    svg.add(''.join(g))
-
-
-# ---------------------------------------------------------------------------------------------- creatures
-
-def leg(svg, x0, y0, x1, w0, w1, base, shade=None, toes=True, foot=None):
-    """A tapered leg from the body (x0, y0) down to a rounded paw resting on the ground at x1.
-    The top edge is left unoutlined so the leg grows out of the body instead of being pasted on."""
-    g = GROUND - 2
-    a = w1 * 0.42                     # ankle half-width
-    pw, ph = w1 * 0.62, w1 * 0.42     # paw half-width / height
-    sides = (f'M{x0 - w0 / 2} {y0} C{x0 - w0 / 2} {y0 + 40} {x1 - a} {g - 50} {x1 - a} {g - ph * 1.4} '
-             f'C{x1 - pw - 2} {g - ph * 1.2} {x1 - pw - 4} {g} {x1 - pw + 6} {g} '
-             f'L{x1 + pw - 6} {g} C{x1 + pw + 4} {g} {x1 + pw + 2} {g - ph * 1.2} {x1 + a} {g - ph * 1.4} '
-             f'C{x1 + a} {g - 50} {x0 + w0 / 2} {y0 + 40} {x0 + w0 / 2} {y0}')
-    sock = None
-    if foot:
-        cy = g - ph * 0.8
-        sock = (f'M{x1 - pw - 8} {g + 4} C{x1 - pw - 8} {cy - ph} {x1 + pw + 8} {cy - ph} {x1 + pw + 8} {g + 4} Z', foot[0])
-    shape(svg, sides + ' Z', base, shade, light=sock, outline=False)
-    stroke(svg, sides)
-    if toes:
-        for k in (-1, 1):
-            stroke(svg, f'M{x1 + k * pw * 0.34} {g - 1} L{x1 + k * pw * 0.3} {g - ph * 0.8}', width=3.5)
-
-
-def tufts(cx, cy, rx, ry, n, depth, start=0.0, end=3.1416):
-    """A closed fur outline: an ellipse whose rim breaks into n pointed tufts between two angles (radians)."""
-    import math
-    pts = []
-    for i in range(n * 2 + 1):
-        t = start + (end - start) * i / (n * 2)
-        k = 1 + (depth if i % 2 else 0)
-        pts.append((cx + math.cos(t) * rx * k, cy + math.sin(t) * ry * k))
-    d = f'M{cx} {cy} L{pts[0][0]:.1f} {pts[0][1]:.1f} '
-    for i in range(1, len(pts), 2):
-        d += f'Q{pts[i][0]:.1f} {pts[i][1]:.1f} {pts[i + 1][0]:.1f} {pts[i + 1][1]:.1f} '
-    return d + 'Z'
-
 
 # --- pixel-art creatures (docs/STYLE_FROM_REFS.md) ---
 FUR = Mat('#f7953f', '#d4703a', '#8a3a22', '#3e1a0e')
@@ -620,37 +489,156 @@ def mothmallow(sleep=False):
     return s
 
 
+# --- back views: the player's side of a battle (seen from behind, facing the enemy, cut off by the screen edge) ---
+
+def cindrel_back():
+    s = Sprite()
+    # brush tail curling up the left side, ember tip
+    s.poly([(10, 54), (4, 46), (1, 36), (2, 26), (6, 20), (10, 22), (9, 30), (11, 40), (16, 50)], FUR)
+    s.poly([(2, 22), (1, 14), (4, 8), (5, 2), (8, 7), (10, 4), (11, 12), (10, 21), (6, 23)], RED, depth=2)
+    s.poly([(4, 20), (4, 13), (6, 10), (7, 14), (8, 11), (9, 19)], YEL, depth=1)
+    # body from behind
+    s.poly([(10, 54), (9, 42), (13, 32), (21, 27), (33, 27), (41, 32), (45, 42), (46, 54)], FUR, line=True)
+    s.poly([(20, 33), (26, 31), (33, 33), (28, 36), (22, 36)], Mat(FUR.shade, FUR.deep, FUR.deep, FUR.outline), depth=1)
+    # cheek ruff peeking out on the right
+    s.poly([(36, 26), (44, 24), (46, 28), (43, 31), (40, 30), (37, 31)], CREAM, depth=1)
+    # back of the head
+    s.poly([(18, 20), (20, 12), (27, 8), (36, 9), (42, 14), (44, 21), (41, 28), (33, 31), (23, 30), (18, 26)], FUR, line=True)
+    # ears (backs of the ears: plain fur)
+    s.poly([(20, 13), (19, 1), (28, 9)], FUR, line=True)
+    s.poly([(35, 9), (42, 0), (43, 14)], FUR, line=True)
+    # flame tuft between the ears
+    s.poly([(26, 10), (27, 4), (29, 6), (31, 0), (33, 5), (35, 3), (36, 10)], RED, line=True, depth=2)
+    s.poly([(28, 9), (29, 6), (30, 7), (31, 4), (33, 9)], YEL, depth=1)
+    return s
+
+
+def dripling_back():
+    s = Sprite()
+    # paddle tail sweeping out to the lower left
+    s.poly([(14, 46), (6, 44), (0, 40), (1, 48), (6, 53), (14, 54)], FIN, depth=2)
+    # body
+    s.poly([(8, 54), (8, 42), (14, 34), (24, 31), (36, 33), (44, 40), (46, 54)], AQUA, line=True)
+    s.poly([(20, 40), (32, 40), (35, 44), (17, 44)], Mat(AQUA.shade, AQUA.deep, AQUA.deep, AQUA.outline), depth=1)
+    # gills on both sides of the head
+    for side in (-1, 1):
+        for dy, dx in ((-6, 7), (0, 9), (6, 7)):
+            x0 = 25 + side * 14
+            s.poly([(x0, 22 + dy // 2), (x0 + side * dx, 18 + dy), (x0 + side * (dx + 2), 20 + dy), (x0 + side * 2, 25 + dy // 2)], GILL, depth=1)
+    # back of the wide, flat head
+    s.poly([(10, 26), (14, 18), (24, 14), (34, 15), (41, 20), (43, 28), (38, 35), (26, 37), (14, 35), (9, 31)], AQUA, line=True)
+    return s
+
+
+def sproutle_back():
+    s = Sprite()
+    # leaf tail out to the lower left
+    s.poly([(14, 50), (8, 46), (2, 40), (0, 46), (4, 52), (12, 54)], SPROUT, depth=2)
+    # body
+    s.poly([(9, 54), (9, 42), (13, 33), (22, 30), (32, 31), (39, 37), (42, 46), (42, 54)], LEAF, line=True)
+    # leaf scales down the middle of the back
+    for y in (34, 40, 46, 52):
+        s.poly([(22, y + 3), (25, y - 3), (28, y + 3)], SPROUT, line=True, depth=1)
+    # round head and sprout
+    s.poly([(13, 20), (17, 12), (25, 9), (33, 11), (38, 17), (38, 26), (33, 32), (24, 33), (16, 30), (12, 26)], LEAF, line=True)
+    s.poly([(24, 10), (25, 3), (26, 3), (26, 10)], STEM, depth=1)
+    s.poly([(25, 4), (18, 0), (14, 2), (17, 6), (23, 6)], SPROUT, line=True, depth=1)
+    s.poly([(26, 4), (32, 0), (37, 1), (34, 5), (28, 6)], SPROUT, line=True, depth=1)
+    return s
+
+
+def zaprat_back():
+    s = Sprite()
+    # whip tail curling up the left side to the bolt
+    s.poly([(14, 52), (6, 48), (3, 40), (3, 30), (5, 24), (7, 24), (5, 31), (5, 40), (8, 47), (15, 50)], ZAP, depth=1)
+    s.poly([(4, 25), (1, 18), (5, 18), (1, 9), (6, 9), (9, 15), (6, 15), (8, 25)], BOLT, depth=1)
+    # body: pear shape from behind
+    s.poly([(11, 54), (10, 44), (14, 35), (22, 31), (32, 32), (39, 38), (42, 47), (42, 54)], ZAP, line=True)
+    # head
+    s.poly([(15, 26), (18, 19), (26, 16), (34, 18), (38, 24), (37, 31), (31, 35), (22, 35), (16, 32)], ZAP, line=True)
+    # huge ears, backs facing us, gold rims
+    s.poly([(18, 21), (14, 8), (15, 1), (20, 0), (24, 7), (25, 19)], ZAP, line=True)
+    s.poly([(29, 18), (31, 6), (35, 0), (40, 2), (40, 10), (36, 21)], ZAP, line=True)
+    return s
+
+
+def dusklet_back():
+    s = Sprite()
+    # both wings spread wide, scalloped edges
+    s.poly([(16, 30), (8, 24), (2, 22), (0, 28), (2, 36), (5, 34), (6, 40), (10, 38), (12, 44), (16, 42)], WING)
+    s.poly([(36, 30), (42, 22), (48, 20), (49, 28), (47, 36), (44, 34), (43, 40), (39, 38), (38, 44), (35, 42)], WING)
+    # body
+    s.poly([(12, 54), (12, 42), (16, 33), (25, 30), (34, 33), (39, 42), (40, 54)], BAT, line=True)
+    # head and tall ears
+    s.poly([(14, 22), (18, 15), (26, 13), (34, 15), (38, 22), (36, 30), (26, 33), (16, 30)], BAT, line=True)
+    s.poly([(16, 17), (13, 2), (23, 14)], BAT, line=True)
+    s.poly([(30, 14), (38, 1), (37, 18)], BAT, line=True)
+    return s
+
+
+def glimmo_back():
+    s = Sprite()
+    # body sitting up, round
+    s.poly([(10, 54), (10, 43), (14, 34), (23, 30), (32, 31), (39, 38), (42, 47), (42, 54)], HARE, line=True)
+    # glowing orb tail on the rump
+    s.oval(21, 44, 31, 54, ORB, depth=2)
+    # head
+    s.poly([(14, 25), (17, 18), (25, 15), (33, 17), (37, 23), (36, 30), (29, 34), (20, 34), (15, 31)], HARE, line=True)
+    # long ears with gold tips
+    s.poly([(18, 20), (15, 9), (17, 5), (21, 6), (24, 18)], HARE, line=True)
+    s.poly([(16, 9), (17, 5), (21, 6), (22, 10)], GOLD, depth=1)
+    s.poly([(28, 17), (31, 6), (35, 5), (37, 9), (34, 20)], HARE, line=True)
+    s.poly([(31, 8), (35, 5), (37, 9), (35, 11)], GOLD, depth=1)
+    # halo floating above
+    D, G, L = '#8a6a18', '#f4c848', '#fff3a8'
+    for x in range(16, 36):
+        s.px(x, 0, D); s.px(x, 1, L if x in (19, 20) else G); s.px(x, 2, D)
+    s.px(15, 1, D); s.px(36, 1, D)
+    return s
+
+
+def frostle_back():
+    s = Sprite()
+    # flippers out to the sides
+    s.poly([(10, 44), (2, 46), (0, 52), (8, 54), (14, 50)], SEAL, depth=1)
+    s.poly([(40, 44), (48, 46), (49, 52), (42, 54), (36, 50)], SEAL, depth=1)
+    # broad body, lying down
+    s.poly([(6, 54), (7, 42), (13, 33), (25, 29), (37, 33), (43, 42), (44, 54)], SEAL, line=True)
+    # head raised, ice crest on the crown
+    s.poly([(16, 24), (19, 17), (27, 14), (35, 17), (38, 24), (36, 31), (27, 34), (18, 31)], SEAL, line=True)
+    s.poly([(20, 18), (21, 8), (24, 16)], ICE, line=True, depth=1)
+    s.poly([(24, 15), (27, 4), (30, 15)], ICE, line=True, depth=1)
+    s.poly([(30, 16), (34, 7), (34, 18)], ICE, line=True, depth=1)
+    return s
+
+
 PIXEL = {
     'cindrel': cindrel, 'dripling': dripling, 'sproutle': sproutle, 'zaprat': zaprat, 'dusklet': dusklet,
     'glimmo': glimmo, 'frostle': frostle, 'bramblor': bramblor, 'pipsqueet': pipsqueet, 'grubbit': grubbit,
     'mothmallow': mothmallow,
 }
 
-CREATURES = {}
-
+BACKS = {                                # player-side battle sprites (BMonP)
+    'cindrel': cindrel_back, 'dripling': dripling_back, 'sproutle': sproutle_back, 'zaprat': zaprat_back,
+    'dusklet': dusklet_back, 'glimmo': glimmo_back, 'frostle': frostle_back,
+}
 
 def pixel_art(name, sleep=False):
     """The art-pixel image (1 px per art pixel, RGBA) of a pixel-art creature."""
     return PIXEL[name](sleep=sleep).render()
 
 
-def render(name, out_dir, sleep=False):
-    if name in PIXEL:
-        path = os.path.join(out_dir, name + ('_sleep' if sleep else '') + '.png')
-        PIXEL[name](sleep=sleep).image().save(path)
-        return path
-    svg = Svg()
-    CREATURES[name](svg, sleep=sleep) if sleep else CREATURES[name](svg)
-    path = os.path.join(out_dir, name + ('_sleep' if sleep else '') + '.svg')
-    open(path, 'w').write(svg.text())
-    subprocess.run(['rsvg-convert', '-w', str(W), '-h', str(H), path, '-o', path[:-4] + '.png'], check=True)
-    return path
+def back_art(name):
+    """The art-pixel image of a creature's back view (player side of a battle)."""
+    return BACKS[name]().render()
 
 
 if __name__ == '__main__':
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
-    for n in list(PIXEL) + list(CREATURES):
-        render(n, out)
-    render('sproutle', out, sleep=True)
-    print('rendered', list(PIXEL) + list(CREATURES) + ['sproutle_sleep'])
+    for n, draw in PIXEL.items():
+        draw().image().save(os.path.join(out, n + '.png'))
+    PIXEL['sproutle'](sleep=True).image().save(os.path.join(out, 'sproutle_sleep.png'))
+    for n, draw in BACKS.items():
+        draw().image().save(os.path.join(out, n + '_back.png'))
+    print('rendered', len(PIXEL), 'creatures,', len(BACKS), 'back views')

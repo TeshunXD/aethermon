@@ -25,6 +25,24 @@ separately, with a wait between), `["click", x, y]` and `["hover", x, y]` in sta
 
 After `flag`, click New Game at about `(-240, -7)` and wait 2.5 s before jumping.
 
+## Editor preview (fast art check)
+
+To look at art without playing up to a scene, pose the sprites in the real TurboWarp desktop
+editor. `harness/editor/preview_sb3.py` cuts the built game down to the battle, yard and
+Roriawatch sprites (no scripts), and `poses.py` places them where the game's scripts do, using
+the layout numbers in `build.py`.
+
+```
+sudo apt-get install -y xvfb xdotool imagemagick   # once; TurboWarp desktop in /opt/TurboWarp, user tw
+python3 harness/editor/preview_sb3.py out/AETHERMON.sb3 /tmp/preview.sb3
+python3 harness/editor/poses.py /tmp/steps.json battle 1 bramblor     # or: yard 4 / icons 7
+bash harness/editor/start.sh /tmp/preview.sb3
+NODE_PATH=$(npm root -g) node harness/editor/drive.js /tmp/steps.json shots/cindrel
+```
+
+`battle` shoots the command menu and the move menu, `yard` the starter card, `icons` the
+Roriawatch party icons. This checks placement and art only; scripts do not run.
+
 ## Dev jumps
 
 Set stage variable `DevGo`, then broadcast `dev jump`:

@@ -240,45 +240,18 @@ MONS = ['cindrel', 'dripling', 'sproutle', 'zaprat', 'dusklet', 'glimmo', 'frost
 
 
 def install_creature_art(p):
-    """Swap every creature costume for the hand-built SVG art from tools/creatures.py.
-    Costume names, sizes and rotation centres stay the same, so no script changes are needed.
-    The player's battle sprite (BMonP) is mirrored to face the opponent."""
-    from PIL import Image, ImageOps
-    import subprocess, tempfile
-    sys.path.insert(0, os.path.join(HERE, 'tools'))
+    """Swap every creature costume for the pixel art from tools/creatures.py (8x nearest neighbour, so art
+    pixels stay square). The player's battle sprite (BMonP) uses the back views. Costume names, sizes and
+    rotation centres stay the same."""
+    from PIL import Image
     import creatures
-    tmp = tempfile.mkdtemp()
-    big = {}
-    art = {}                                   # pixel-art creatures: 1 px per art pixel
-    for n in MONS + ['sproutle_sleep']:
-        base = n[:-6] if n.endswith('_sleep') else n
-        if base in creatures.PIXEL:
-            art[n] = creatures.pixel_art(base, sleep=n.endswith('_sleep'))
-            continue
-        svg = creatures.render(n[:-6] if n.endswith('_sleep') else n, tmp, sleep=n.endswith('_sleep'))
-        hi = svg[:-4] + '_hi.png'
-        subprocess.run(['rsvg-convert', '-w', '800', '-h', '880', svg, '-o', hi], check=True)
-        big[n] = Image.open(hi).convert('RGBA')
-
-    def costume_img(n, mirror=False):
-        if n in art:                           # whole-number nearest scale keeps art pixels square
-            im = art[n].resize((400, 440), Image.NEAREST)
-        else:
-            im = big[n].resize((400, 440), Image.LANCZOS)
-        return ImageOps.mirror(im) if mirror else im
+    art = {n: creatures.pixel_art(n) for n in MONS}
+    art['sproutle_sleep'] = creatures.pixel_art('sproutle', sleep=True)
 
     def icon(n, w, h, pad):
-        if n in art:
-            im = art[n].crop(art[n].getbbox())
-            k = max(1, min((w - 2 * pad) // im.width, (h - pad) // im.height))
-            im = im.resize((im.width * k, im.height * k), Image.NEAREST)
-            out = Image.new('RGBA', (w, h))
-            out.alpha_composite(im, ((w - im.width) // 2, h - im.height))
-            return out
-        im = big[n]
-        im = im.crop(im.getbbox())
-        k = min((w - 2 * pad) / im.width, (h - pad) / im.height)
-        im = im.resize((round(im.width * k), round(im.height * k)), Image.LANCZOS)
+        im = art[n].crop(art[n].getbbox())
+        k = max(1, min((w - 2 * pad) // im.width, (h - pad) // im.height))
+        im = im.resize((im.width * k, im.height * k), Image.NEAREST)
         out = Image.new('RGBA', (w, h))
         out.alpha_composite(im, ((w - im.width) // 2, h - im.height))
         return out
@@ -289,15 +262,134 @@ def install_creature_art(p):
         c = cs[i]
         cs[i] = image_asset(p, image, name, 'png', c['bitmapResolution'], (c['rotationCenterX'], c['rotationCenterY']))
 
-    for c in list(p.target('Starters')['costumes']):
-        replace('Starters', c['name'], costume_img(c['name']))
-    for c in list(p.target('BMonE')['costumes']):
-        replace('BMonE', c['name'], costume_img(c['name']))
+    for target in ('Starters', 'BMonE'):
+        for c in list(p.target(target)['costumes']):
+            replace(target, c['name'], art[c['name']].resize((400, 440), Image.NEAREST))
     for c in list(p.target('BMonP')['costumes']):
-        replace('BMonP', c['name'], costume_img(c['name'], mirror=True))
+        replace('BMonP', c['name'], creatures.back_art(c['name']).resize((400, 440), Image.NEAREST))
     for k, n in enumerate(MONS, 1):
         replace('Font', f'mon{k}', icon(n, 120, 120, 4))
         replace('Font', f'big{k}', icon(n, 320, 340, 10))
+
+
+def install_ui_art(p):
+    """Battle menu (BMenuUI) and starter cards (StarterCard) from tools/ui_art.py."""
+    import ui_art
+    for name, (target, image, centre) in ui_art.all_costumes().items():
+        cs = p.target(target)['costumes']
+        i = next(k for k, c in enumerate(cs) if c['name'] == name)
+        cs[i] = image_asset(p, image, name, 'png', ui_art.RES, centre)
+
+
+# Battle layout, laid out like the refs (docs/STYLE_FROM_REFS.md): enemy info top right, player info at the
+# left above the back view, which the bottom edge cuts off, and the menu bottom right.
+MENU_X = 110                       # BMenuUI x; it slides in to y = -185 (unchanged)
+MENU_Y = -185
+MON_P = (-165, -150)               # player creature (was -160, -28 when it stood front-on)
+PANEL_E = (192, 460, 200)          # enemy panel: resting x, hidden x, y
+PANEL_P = (-192, -460, 10)
+
+
+def patch_battle_layout(p):
+    import ui_art
+
+    def gotoxy(target):
+        B = p.target(target)['blocks']
+        return Script(p, p.target(target)), next(b for b, v in B.items() if isinstance(v, dict) and v['opcode'] == 'motion_gotoxy')
+
+    s, g = gotoxy('BMenuUI')
+    s.set_input(g, 'X', MENU_X)
+
+    # panels: rest / hidden positions, the 'is it on screen' tests, and the bars and badges riding on them
+    for target, var, flag, (rest, hidden, y) in (('PanelE', 'BPEx', 'BPanE', PANEL_E), ('PanelP', 'BPPx', 'BPanP', PANEL_P)):
+        s = Script(p, p.target(target))
+        B = s.B
+        for bid, b in list(B.items()):
+            if not isinstance(b, dict):
+                continue
+            if b['opcode'] == 'data_setvariableto' and b['fields']['VARIABLE'][0] == var and B[bid]['inputs']['VALUE'][0] == 1:
+                s.set_input(bid, 'VALUE', hidden)
+            elif b['opcode'] == 'operator_multiply':
+                lit = b['inputs']['NUM2'][1]
+                if isinstance(lit, list) and lit[1] in ('-195', '192'):
+                    s.set_input(bid, 'NUM2', rest)
+                elif isinstance(lit, list) and lit[1] in ('-440', '460'):
+                    s.set_input(bid, 'NUM2', hidden)
+            elif b['opcode'] == 'motion_gotoxy':
+                s.set_input(bid, 'Y', y)
+    for target, var, hidden, dy in (('PanelE', 'BPEx', PANEL_E[1], 0), ('LvBadgeE', 'BPEx', PANEL_E[1], 0),
+                                    ('PanelP', 'BPPx', PANEL_P[1], 0), ('LvBadgeP', 'BPPx', PANEL_P[1], 0)):
+        s = Script(p, p.target(target))
+        for bid, b in list(s.B.items()):                      # shown while the panel is on screen
+            if isinstance(b, dict) and b['opcode'] in ('operator_gt', 'operator_lt') and b['inputs']['OPERAND1'][1][1] == var:
+                cond = s.expr(Op('operator_lt' if hidden > 0 else 'operator_gt', OPERAND1=V(var), OPERAND2=hidden - 10 if hidden > 0 else hidden + 10))
+                parent = b['parent']
+                key = next(k for k, v in s.B[parent]['inputs'].items() if v[1] == bid)
+                s.delete_tree(bid)
+                s.B[parent]['inputs'][key] = [2, cond]
+                s.B[cond]['parent'] = parent
+    for target, y in (('BarEH', PANEL_E[2] + 2), ('BarEE', PANEL_E[2] - 13), ('LvBadgeE', PANEL_E[2] + 19),
+                      ('BarPH', PANEL_P[2] + 2), ('BarPE', PANEL_P[2] - 13), ('LvBadgeP', PANEL_P[2] + 19)):
+        s, g = gotoxy(target)
+        s.set_input(g, 'Y', y)
+
+    # player creature, and the attack effects that start or land on it
+    s, g = gotoxy('BMonP')
+    x_add, y_add = (s.B[s.B[g]['inputs'][k][1]]['inputs']['NUM1'][1] for k in ('X', 'Y'))
+    s.set_input(x_add, 'NUM1', MON_P[0])
+    s.set_input(y_add, 'NUM1', MON_P[1])
+    s = Script(p, p.target('Director'))
+    last_x = {}
+    for bid, b in list(s.B.items()):
+        if isinstance(b, dict) and b['opcode'] == 'data_setvariableto' and b['fields']['VARIABLE'][0] in ('FXSX', 'FXSY', 'FXTX', 'FXTY'):
+            v, lit = b['fields']['VARIABLE'][0], b['inputs']['VALUE'][1]
+            if not isinstance(lit, list):
+                continue
+            n = float(lit[1])
+            if v.endswith('X'):
+                last_x[v[2]] = n
+                if n < 0:
+                    s.set_input(bid, 'VALUE', round(n + MON_P[0] + 160))
+            elif last_x.get(v[2], 0) < 0:
+                s.set_input(bid, 'VALUE', round(n + MON_P[1] + 28))
+
+    # menu: mouse hit boxes follow ui_art's buttons; arrows move around the 2 x 2 move grid
+    def hit_boxes(proc, rects):
+        body = s.proc_body(proc)
+        for bid, b in s.B.items():
+            if not (isinstance(b, dict) and b['opcode'] == 'control_if' and s.top_of(bid) == body):
+                continue
+            sub = b['inputs'].get('SUBSTACK', [0, None])[1]
+            if not (sub and s.B[sub]['opcode'] == 'data_setvariableto' and s.B[sub]['fields']['VARIABLE'][0] == 'BSel'
+                    and s.B[bid]['inputs']['CONDITION'][1] and s.B[s.B[bid]['inputs']['CONDITION'][1]]['opcode'] == 'operator_and'
+                    and s.B[sub]['next'] and s.B[s.B[sub]['next']]['fields']['VARIABLE'][0] == 'BGo'):
+                continue
+            cx, cy, w, h = rects[int(s.B[sub]['inputs']['VALUE'][1][1]) - 1]
+            half = w / 2 - h * 0.21                     # inside the pointed ends, so neighbours never overlap
+            bounds = iter([MENU_X + cx - half, MENU_X + cx + half, MENU_Y + cy - h / 2, MENU_Y + cy + h / 2])
+            stack = [s.B[bid]['inputs']['CONDITION'][1]]
+            order = []
+            while stack:
+                x = stack.pop(0)
+                if s.B[x]['opcode'] == 'operator_and':
+                    stack = [s.B[x]['inputs']['OPERAND1'][1], s.B[x]['inputs']['OPERAND2'][1]] + stack
+                else:
+                    order.append(x)
+            for x in order:                             # gt x, lt x, gt y, lt y
+                s.set_input(x, 'OPERAND2', round(next(bounds)))
+
+    hit_boxes('MenuMain', [r for _label, _colour, r in ui_art.COMMANDS])
+    hit_boxes('MenuMoves', ui_art.MOVES)
+    body = s.proc_body('MenuMoves')
+    keys = {'left arrow': '1133556', 'right arrow': '2244677', 'up arrow': '1212334', 'down arrow': '3457567'}
+    for bid, b in list(s.B.items()):
+        if not (isinstance(b, dict) and b['opcode'] == 'sensing_keyoptions' and b['fields']['KEY_OPTION'][0] in keys
+                and s.top_of(bid) == body):
+            continue
+        branch = s.B[s.B[s.B[bid]['parent']]['parent']]['parent']     # keyoptions < keypressed < or < if
+        first = s.B[branch]['inputs']['SUBSTACK'][1]
+        lookup = Op('operator_letter_of', LETTER=V('BSel'), STRING=keys[b['fields']['KEY_OPTION'][0]])
+        s.replace(first, s.stmt('data_setvariableto', fields={'VARIABLE': ['BSel', p.var_id('BSel')]}, VALUE=lookup))
 
 
 def rebuild_menu(p):
@@ -453,6 +545,8 @@ def main(src, out):
     fades = fix_effect_inputs(p)
     install_world_art(p)
     install_creature_art(p)
+    install_ui_art(p)
+    patch_battle_layout(p)
     rebuild_menu(p)
     add_menu_fx(p)
     size = embed_extension(p)
