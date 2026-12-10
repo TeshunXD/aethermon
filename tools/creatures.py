@@ -216,139 +216,137 @@ def cindrel(sleep=False):
     return s
 
 
-def dripling(svg, sleep=False):
-    """Water. A young axolotl: wide flat head, three feathery gill fronds a side, finned paddle tail, low stance."""
-    b, bs, bl = '#5cc8ea', '#2f8cbc', '#aeeeff'
-    belly, bellys = '#dcf7ff', '#a9dcef'
-    gp, gps = '#ff8fb5', '#d2577f'
-    ground_shadow(svg, 225, 250)
-    # far legs and far gills
-    leg(svg, 292, 336, 306, 24, 22, bs, None, toes=False)
-    leg(svg, 196, 338, 206, 24, 22, bs, None, toes=False)
-    for k, (gx, gy) in enumerate(((236, 186), (252, 214), (256, 244))):
-        shape(svg, f'M{gx - 14} {gy + 6} C{gx + 10} {gy - 14} {gx + 34} {gy - 18} {gx + 48} {gy - 6} C{gx + 30} {gy + 2} {gx + 14} {gy + 12} {gx - 8} {gy + 16} Z', gps)
-    # tail with fin
-    shape(svg, 'M300 318 C340 300 376 270 390 232 C396 260 384 300 352 330 C334 346 314 352 296 350 Z', b, bs,
-          extra='')
-    shape(svg, 'M318 312 C344 290 368 262 384 226 C398 214 404 226 396 244 C382 282 356 312 326 330 Z', '#9ee6fb', '#69c2e4', outline=True)
-    # near legs (stubby, webbed)
-    leg(svg, 186, 330, 180, 32, 28, b, bs, toes=True)
-    leg(svg, 284, 330, 292, 32, 28, b, bs, toes=True)
-    # body (long, low)
-    shape(svg, 'M140 318 C140 280 190 264 250 266 C306 268 334 292 334 324 C334 354 300 368 246 368 C186 368 140 354 140 318 Z',
-          b, bs, light=('M160 292 C190 276 240 272 282 278 L278 288 C240 284 196 288 166 302 Z', bl))
-    shape(svg, 'M156 330 C176 350 230 360 276 354 C290 352 292 342 280 340 C236 346 186 340 160 324 Z', belly, bellys, outline=False)
-    for sx in (232, 262, 292):
-        fill(svg, f'M{sx} 282 C{sx + 6} 280 {sx + 10} 286 {sx + 6} 290 C{sx} 292 {sx - 4} 286 {sx} 282 Z', bl, 0.9)
+AQUA = Mat('#6cc6e8', '#3f9cc8', '#2a6e98', '#12405a')
+AQUAF = Mat('#3f9cc8', '#2f80ac', '#2a6e98', '#12405a')
+AQBELLY = Mat('#c4ecf6', '#94d0e4', '#6aaac8', '#1c4c66')
+FIN = Mat('#a8e0f2', '#7cc4e0', '#5aa4c8', '#1c4c66')
+GILL = Mat('#f08aa8', '#c85a80', '#9a3c5e', '#5a1a34')
+
+
+def dripling(sleep=False):
+    """Water. A young axolotl: wide flat head, three gill fronds a side, finned paddle tail, low stance."""
+    s = Sprite()
+    # far legs
+    s.poly([(20, 41), (23, 41), (23, 48), (19, 48)], AQUAF, depth=1)
+    s.poly([(33, 41), (36, 41), (37, 48), (33, 48)], AQUAF, depth=1)
+    # tail: tall paddle, fin edge lighter
+    s.poly([(34, 34), (40, 30), (46, 24), (49, 22), (49, 30), (46, 37), (40, 42), (34, 43)], FIN, depth=2)
+    s.poly([(34, 36), (40, 33), (46, 28), (48, 27), (47, 33), (42, 39), (35, 42)], AQUA, depth=2)
+    # body: long and low
+    s.poly([(15, 33), (22, 31), (32, 31), (38, 33), (40, 38), (37, 43), (28, 45), (18, 45), (14, 41)], AQUA)
+    s.poly([(17, 42), (28, 43), (36, 41), (33, 45), (19, 45)], AQBELLY, depth=1)
+    # near legs: short, splayed toes
+    s.poly([(15, 41), (19, 41), (19, 47), (21, 49), (13, 49), (15, 47)], AQUA, line=True, depth=1)
+    s.poly([(30, 41), (34, 41), (34, 47), (36, 49), (28, 49), (30, 47)], AQUA, line=True, depth=1)
+    # far gills, peeking over the head
+    s.poly([(6, 20), (2, 15), (5, 14), (9, 18)], GILL, depth=1)
+    s.poly([(10, 18), (8, 12), (11, 12), (13, 17)], GILL, depth=1)
     # head: wide and flat
-    shape(svg, 'M70 236 C70 186 120 160 176 162 C234 164 262 196 260 236 C258 276 220 296 166 296 C108 296 70 278 70 236 Z',
-          b, bs, light=('M90 210 C110 182 150 170 190 172 L186 182 C150 182 118 192 98 216 Z', bl))
-    # near gills
-    for gx, gy, tilt in ((96, 172, 0), (76, 204, 0), (78, 238, 0)):
-        shape(svg, f'M{gx + 16} {gy + 10} C{gx - 6} {gy - 8} {gx - 30} {gy - 14} {gx - 46} {gy - 4} C{gx - 30} {gy + 6} {gx - 12} {gy + 16} {gx + 8} {gy + 22} Z', gp, gps)
-        stroke(svg, f'M{gx + 6} {gy + 10} L{gx - 30} {gy - 4}', color=gps, width=3)
+    s.poly([(4, 25), (8, 20), (16, 18), (24, 19), (29, 23), (30, 29), (27, 34), (18, 36), (8, 35), (3, 31)], AQUA, line=True)
+    s.poly([(6, 33), (12, 34), (20, 34), (25, 33), (22, 35), (16, 36), (9, 35)], AQBELLY, depth=1)
+    # near gills: three fronds fanning back from behind the cheek
+    s.poly([(25, 21), (30, 14), (33, 15), (29, 22)], GILL, line=True, depth=1)
+    s.poly([(28, 24), (35, 20), (37, 22), (30, 27)], GILL, line=True, depth=1)
+    s.poly([(29, 28), (36, 28), (36, 31), (29, 31)], GILL, line=True, depth=1)
     # face
+    o, w = '#0c2a3a', '#ffffff'
     if sleep:
-        eye(svg, 118, 226, 11, 10, '#1b2747', closed=True)
-        eye(svg, 196, 224, 9, 9, '#1b2747', closed=True)
+        s.pattern(9, 26, ['OO'], {'O': o})
+        s.pattern(18, 25, ['OO'], {'O': o})
     else:
-        eye(svg, 118, 224, 11, 12, '#1b2747', look=(0, 0), pupil='none', sclera='#1b2747')
-        eye(svg, 196, 222, 9, 11, '#1b2747', look=(0, 0), pupil='none', sclera='#1b2747')
-    stroke(svg, 'M120 258 C140 272 170 272 192 258', width=4.5)
-    fill(svg, 'M104 250 C110 246 118 250 116 256 C112 260 104 256 104 250 Z', gp, 0.8)
-    fill(svg, 'M206 246 C212 242 220 246 218 252 C214 256 206 252 206 246 Z', gp, 0.8)
+        s.pattern(9, 25, ['OO', 'WO'], {'O': o, 'W': w})
+        s.pattern(18, 24, ['OO', 'WO'], {'O': o, 'W': w})
+    for x, y in ((7, 29), (8, 30), (9, 30), (10, 30), (11, 30), (12, 29)):   # small axolotl smile
+        s.px(x, y, '#1c4c66')
+    return s
 
 
-def sproutle(svg, sleep=False):
+LEAF = Mat('#7cc850', '#4e9a38', '#357026', '#1c3a14')
+LEAFF = Mat('#4e9a38', '#3e8030', '#357026', '#1c3a14')
+SPROUT = Mat('#a8dc5c', '#6cb03c', '#4e9a38', '#1c3a14')
+STEM = Mat('#5aa83a', '#3e8030', '#357026', '#1c3a14')
+BELLY = Mat('#f2e6a0', '#d4c070', '#a89448', '#4a3e14')
+
+
+def sproutle(sleep=False):
     """Plant. A small upright leaf-back lizard: two-leaf sprout on its head, leaf-shaped tail, leaf scales down its back."""
-    g, gs, gl = '#6cc45a', '#3d8c3e', '#a9e38a'
-    belly, bellys = '#fff0b8', '#e2c574'
-    lf, lfs = '#8fda5c', '#4b9a36'
-    ground_shadow(svg, 210, 200)
-    # leaf tail behind
-    shape(svg, 'M262 350 C300 352 330 330 344 300 C352 282 370 272 386 276 C376 300 366 336 336 360 C310 380 276 382 252 374 Z', g, gs)
-    shape(svg, 'M344 296 C356 262 384 248 398 252 C396 280 380 300 360 308 Z', lf, lfs)
-    stroke(svg, 'M350 296 L388 260', color=lfs, width=3)
-    # far arm
-    shape(svg, 'M240 268 C262 272 274 286 272 300 C266 306 256 302 250 292 Z', gs)
-    # legs: short and thick
-    leg(svg, 180, 340, 176, 42, 36, g, gs)
-    leg(svg, 244, 340, 252, 42, 36, gs, None, toes=False)
-    # body: upright pear
-    shape(svg, 'M150 330 C140 278 168 236 214 234 C262 232 290 270 284 328 C280 370 252 388 214 388 C178 388 156 370 150 330 Z',
-          g, gs, light=('M166 270 C178 246 204 238 228 240 L224 250 C202 250 184 262 174 282 Z', gl))
-    shape(svg, 'M168 320 C166 284 186 262 212 262 C238 262 256 286 252 322 C248 356 232 372 210 372 C186 372 170 356 168 320 Z', belly, bellys)
-    for k in range(4):
-        stroke(svg, f'M{178 + k * 2} {290 + k * 20} C{196 + k} {296 + k * 20} {226 - k} {296 + k * 20} {244 - k * 2} {290 + k * 20}', color=bellys, width=3)
-    # back leaf scales
-    for sx, sy in ((262, 250), (280, 280), (288, 314)):
-        shape(svg, f'M{sx - 6} {sy + 12} C{sx + 4} {sy - 6} {sx + 22} {sy - 10} {sx + 30} {sy - 4} C{sx + 22} {sy + 10} {sx + 8} {sy + 18} {sx - 6} {sy + 12} Z', lf, lfs)
-    # near arm
-    shape(svg, 'M170 276 C148 284 136 300 140 314 C148 320 160 314 166 302 Z', g, gs)
-    # head
-    shape(svg, 'M108 182 C108 132 148 108 194 110 C242 112 270 146 266 190 C262 232 228 252 186 252 C140 252 108 226 108 182 Z',
-          g, gs, light=('M124 152 C138 126 166 116 196 118 L192 128 C166 128 144 138 132 158 Z', gl))
-    fill(svg, 'M110 196 C112 210 118 222 128 230 C122 214 120 202 122 190 Z', gs, 0.6)
-    # sprout: stem + two leaves
-    stroke(svg, 'M190 112 C188 96 192 84 198 76', color='#3f7f2d', width=7)
-    stroke(svg, 'M190 112 C188 96 192 84 198 76', color='#7cc04f', width=3)
-    shape(svg, 'M198 78 C178 56 150 54 136 64 C150 84 176 92 198 80 Z', lf, lfs)
-    shape(svg, 'M198 78 C214 52 244 44 262 52 C252 76 226 88 198 80 Z', lf, lfs)
-    stroke(svg, 'M196 78 C176 70 160 66 146 66', color=lfs, width=3)
-    stroke(svg, 'M200 78 C220 66 238 58 254 54', color=lfs, width=3)
+    s = Sprite()
+    # far foot and arm
+    s.poly([(24, 45), (29, 45), (30, 49), (23, 49)], LEAFF, depth=1)
+    # tail: curls out behind, ends in a broad leaf
+    s.poly([(27, 40), (34, 41), (39, 39), (42, 37), (43, 41), (38, 45), (30, 47), (26, 46)], LEAF)
+    s.poly([(40, 38), (44, 31), (49, 28), (49, 34), (46, 39), (42, 41)], SPROUT, line=True, depth=2)
+    # back leaf scales (behind the body)
+    for x, y in ((28, 27), (31, 32), (32, 38)):
+        s.poly([(x - 2, y), (x + 4, y - 3), (x + 2, y + 3)], SPROUT, depth=1)
+    # body: upright, pot-bellied
+    s.poly([(14, 29), (19, 26), (26, 26), (30, 30), (32, 37), (31, 43), (27, 47), (18, 47), (13, 43), (12, 36)], LEAF)
+    s.poly([(15, 31), (22, 30), (25, 35), (24, 42), (20, 45), (16, 43), (14, 37)], BELLY, depth=2)
+    # near foot and stubby arm
+    s.poly([(13, 45), (19, 45), (20, 49), (11, 49)], LEAF, line=True, depth=1)
+    s.poly([(11, 33), (15, 32), (16, 36), (12, 38), (10, 37)], LEAF, line=True, depth=1)
+    # head: big and round
+    s.poly([(8, 16), (13, 11), (21, 10), (27, 13), (30, 19), (28, 25), (22, 29), (13, 29), (8, 25), (7, 20)], LEAF, line=True)
+    # sprout: stem and two leaves
+    s.poly([(17, 11), (18, 5), (19, 5), (19, 11)], STEM, depth=1)
+    s.poly([(18, 6), (12, 2), (8, 3), (11, 7), (16, 8)], SPROUT, line=True, depth=1)
+    s.poly([(19, 6), (24, 1), (29, 2), (26, 6), (21, 8)], SPROUT, line=True, depth=1)
     # face
+    o, ir, w = '#1c2a0c', '#6a4a1a', '#ffffff'
     if sleep:
-        eye(svg, 152, 180, 15, 12, '#3a2a1e', closed=True)
-        eye(svg, 214, 178, 13, 11, '#3a2a1e', closed=True)
+        s.pattern(11, 19, ['OOO'], {'O': o})
+        s.pattern(20, 19, ['OO'], {'O': o})
     else:
-        eye(svg, 152, 178, 15, 18, '#5a3a24', look=(-3, 2))
-        eye(svg, 214, 176, 13, 17, '#5a3a24', look=(-3, 2))
-    stroke(svg, 'M156 214 C166 222 180 222 190 214', width=4.5)
-    fill(svg, 'M126 200 C132 196 140 200 138 206 C134 210 126 206 126 200 Z', '#f29a8a', 0.7)
+        s.pattern(11, 17, ['OOO', 'OWI', 'OII', ' OO'], {'O': o, 'I': ir, 'W': w})
+        s.pattern(20, 17, ['OO', 'WO', 'IO', 'O '], {'O': o, 'I': ir, 'W': w})
+    s.px(10, 24, '#1c3a14'); s.px(11, 25, '#1c3a14'); s.px(12, 25, '#1c3a14')    # small smile
+    return s
 
 
-def zaprat(svg, sleep=False):
+ZAP = Mat('#f6d040', '#d8a428', '#a8781c', '#4a3008')
+ZAPF = Mat('#d8a428', '#c08c20', '#a8781c', '#4a3008')
+ZBELLY = Mat('#fff2c8', '#e8d090', '#c0a460', '#5a4214')
+ZEAR = Mat('#f0a070', '#d07a50', '#a85a38', '#4a3008')
+BOLT = Mat('#58b8f0', '#2878c0', '#1c5a98', '#0c2a5a')
+
+
+def zaprat(sleep=False):
     """Electric. A jerboa: enormous ears, sitting up on long hind feet, whip tail ending in a lightning bolt."""
-    y_, ys, yl = '#ffd84a', '#d99a1f', '#fff2a6'
-    cr, crs = '#fff8dc', '#ecd8a0'
-    blue, blues = '#4fb7ff', '#2a76d8'
-    ground_shadow(svg, 220, 210)
-    # tail: thin whip curling right, bolt at the end
-    stroke(svg, 'M272 360 C330 372 368 344 368 300 C368 262 340 240 316 236', color=OUTLINE, width=14)
-    stroke(svg, 'M272 360 C330 372 368 344 368 300 C368 262 340 240 316 236', color=ys, width=7)
-    shape(svg, 'M318 236 L290 200 L314 202 L296 160 L342 214 L318 212 L338 246 Z', blue, blues)
+    s = Sprite()
+    # whip tail: thin, from the rump out and up, bolt on the end
+    s.poly([(26, 44), (33, 44), (39, 41), (42, 35), (42, 28), (43, 28), (44, 35), (41, 42), (34, 46), (26, 46)], ZAP, depth=1)
+    s.poly([(41, 29), (44, 22), (40, 22), (45, 13), (49, 13), (46, 19), (49, 19), (43, 29)], BOLT, depth=1)
     # far ear
-    shape(svg, 'M196 134 C196 76 224 34 254 34 C276 36 278 80 260 122 C250 144 226 156 206 152 Z', ys, '#b47c14')
-    # body: upright egg
-    shape(svg, 'M152 320 C146 270 176 238 220 238 C262 238 290 270 286 322 C282 360 256 378 222 378 C184 378 158 360 152 320 Z',
-          y_, ys, light=('M168 272 C182 250 204 244 228 246 L224 256 C204 256 186 266 176 284 Z', yl))
-    shape(svg, 'M178 318 C176 286 194 268 218 268 C244 268 258 290 256 322 C254 350 238 364 218 364 C194 364 180 348 178 318 Z', cr, crs)
-    for (bx, by) in ((270, 262), (280, 300)):
-        shape(svg, f'M{bx - 6} {by - 12} L{bx + 12} {by - 2} L{bx + 2} {by + 2} L{bx + 12} {by + 14} L{bx - 8} {by + 2} L{bx + 2} {by - 2} Z', blue, blues, line=4)
-    # long hind foot
-    shape(svg, 'M176 360 C176 344 196 340 206 352 C214 362 206 376 196 382 C170 392 132 396 116 392 C108 386 114 376 132 372 C150 368 170 370 176 360 Z', y_, ys)
-    shape(svg, 'M250 356 C262 346 278 352 280 364 C282 378 270 388 254 392 C238 394 224 392 222 386 C222 376 238 372 250 356 Z', ys, None)
-    # tiny arms
-    shape(svg, 'M178 292 C160 296 152 308 158 318 C166 322 176 314 182 304 Z', y_, ys)
+    s.poly([(17, 17), (19, 3), (22, 0), (25, 3), (24, 15), (21, 19)], ZAPF)
+    s.poly([(20, 14), (21, 4), (23, 3), (23, 13)], ZEAR, depth=1)
+    # far hind foot
+    s.poly([(20, 46), (30, 46), (31, 49), (19, 49)], ZAPF, depth=1)
+    # body: pear-shaped, sitting up
+    s.poly([(13, 31), (18, 27), (24, 28), (28, 33), (30, 40), (28, 46), (20, 47), (13, 45), (11, 39)], ZAP, depth=3)
+    s.poly([(13, 33), (19, 32), (22, 37), (21, 44), (16, 45), (13, 41)], ZBELLY, depth=2)
+    # near haunch and long hind foot
+    s.oval(19, 36, 29, 46, ZAP, line=True, depth=2)
+    s.poly([(10, 46), (24, 45), (26, 49), (8, 49)], ZAP, line=True, depth=1)
+    # tiny forepaws held up
+    s.poly([(11, 33), (14, 33), (14, 35), (11, 36)], ZAP, line=True, depth=1)
     # head
-    shape(svg, 'M118 196 C118 152 154 128 196 130 C240 132 264 162 260 200 C256 236 226 254 190 254 C148 254 118 234 118 196 Z',
-          y_, ys, light=('M134 168 C146 146 170 136 198 138 L194 148 C170 148 150 158 140 176 Z', yl))
-    # cheek fur spikes
-    shape(svg, tufts(214, 222, 46, 30, 3, 0.25, -0.2, 1.4), y_, ys, outline=True)
-    # near ear (huge)
-    shape(svg, 'M150 140 C128 92 126 36 150 22 C176 10 196 52 196 102 C196 128 186 148 168 152 Z', y_, ys)
-    shape(svg, 'M158 132 C144 98 144 56 156 44 C172 36 182 70 182 104 C182 122 176 134 166 136 Z', '#ffb37a', '#e48b55', outline=False)
+    s.poly([(6, 22), (9, 18), (15, 16), (21, 17), (24, 21), (23, 27), (18, 30), (11, 30), (6, 27), (4, 24)], ZAP, line=True)
+    # near ear: huge, tilted back
+    s.poly([(10, 18), (8, 6), (10, 0), (14, 1), (17, 8), (16, 17)], ZAP, line=True)
+    s.poly([(11, 15), (10, 6), (12, 3), (14, 7), (14, 15)], ZEAR, depth=1)
     # face
+    o, ir, w = '#2a1a06', '#3a2a10', '#ffffff'
     if sleep:
-        eye(svg, 156, 192, 15, 12, '#2a1d2f', closed=True)
-        eye(svg, 214, 190, 12, 11, '#2a1d2f', closed=True)
+        s.pattern(9, 22, ['OOO'], {'O': o})
+        s.pattern(17, 22, ['OO'], {'O': o})
     else:
-        eye(svg, 156, 190, 15, 19, '#2b6fd6', look=(-4, 1))
-        eye(svg, 214, 188, 12, 17, '#2b6fd6', look=(-3, 1))
-    fill(svg, 'M122 214 C122 208 130 206 134 210 C136 216 130 220 126 219 C123 218 122 216 122 214 Z', OUTLINE)
-    stroke(svg, 'M136 228 C146 234 158 234 166 228', width=4)
-    for k in (-1, 1):
-        stroke(svg, f'M120 {222 + k * 6} L94 {218 + k * 12}', width=2.5)
+        s.pattern(9, 20, ['OOO', 'OWI', 'OII', ' OO'], {'O': o, 'I': ir, 'W': w})
+        s.pattern(17, 20, ['OO', 'WO', 'IO', 'O '], {'O': o, 'I': ir, 'W': w})
+    s.px(4, 24, o); s.px(5, 24, o)                       # nose
+    for x, y in ((1, 23), (2, 23), (1, 26), (2, 25)):    # whiskers
+        s.px(x, y, '#6a5220')
+    s.px(7, 27, '#6a5220'); s.px(8, 27, '#6a5220')       # mouth
+    return s
 
 
 def dusklet(svg, sleep=False):
@@ -631,10 +629,10 @@ def mothmallow(svg, sleep=False):
     fill(svg, 'M172 226 C178 222 186 226 184 232 C180 236 172 232 172 226 Z', '#f6a2b8', 0.7)
 
 
-PIXEL = {'cindrel': cindrel}        # creatures already redrawn as pixel art
+PIXEL = {'cindrel': cindrel, 'dripling': dripling, 'sproutle': sproutle, 'zaprat': zaprat}        # creatures already redrawn as pixel art
 
 CREATURES = {
-    'dripling': dripling, 'sproutle': sproutle, 'zaprat': zaprat, 'dusklet': dusklet,
+    'dusklet': dusklet,
     'glimmo': glimmo, 'frostle': frostle, 'bramblor': bramblor, 'pipsqueet': pipsqueet, 'grubbit': grubbit,
     'mothmallow': mothmallow,
 }
